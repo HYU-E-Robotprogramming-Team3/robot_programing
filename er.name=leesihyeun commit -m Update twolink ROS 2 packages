@@ -1,0 +1,12 @@
+ marker_detection/package.xml               |    9 [32m+[m[31m-[m
+ marker_detection/setup.py                  |    4 [32m+[m[31m-[m
+ .../twolink_control/visual_servo.py        |   31 [32m+[m[31m-[m
+ twolink_gazebo/config/rviz.rviz            |   12 [32m+[m
+ twolink_gazebo/meshes/reach_area.stl       | 1346 [32m+++[m
+ twolink_gazebo/meshes/reach_inner.stl      | 8066 [32m++++++++++++++[m
+ twolink_gazebo/meshes/reach_outer.stl      | 8066 [32m++++++++++++++[m
+ twolink_gazebo/package.xml                 |    5 [32m+[m
+ .../scripts/dummy_data_publisher.py        |    0
+ twolink_gazebo/scripts/joint_publisher.py  |    0
+ twolink_gazebo/urdf/twolinkbot.urdf.xacro  |   99 [32m+[m[31m-[m
+ 11 files changed, 17607 insertions(+), 31 deletions(-)
