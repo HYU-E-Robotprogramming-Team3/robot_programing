@@ -39,6 +39,30 @@
     J 가 최소인 D 를 고르고, 거리 목표를 그 D 로 천천히 옮긴다.
     (2자유도라 위치와 정면 각도를 동시에 정확히 맞출 수는 없어 가중 비용으로 절충)
 
+[2.6] 거리 선택 band 모드 (facing_mode:=band, 기본은 weighted = 위 [2.5])
+    거리 우선: D* +- band_tol 안의 거리만 후보로, 그 안에서 psi 가 작은 거리를 고른다.
+      비용 max(0, |psi| - band_deadband)^2  -> 데드밴드(2도) 안이면 모두 동점
+      동점이면 D* 에 가장 가까운 것 (거리 우선). 단 이전 선택도 조건을 만족하면 D* 에
+      band_hyst(1 cm) 이상 가까워질 때만 옮기고, 이전 선택의 |psi| 가 데드밴드 + 1.5도를
+      넘을 때만 떠남 (데드밴드 경계가 노이즈로 흔들려도 거리는 그대로)
+      후보 1 mm 간격, 팔이 펴진 특이자세(|g| < band_sing_margin)는 제외 (없을 때만 허용)
+      범위 안에서는 거리 목표를 band_rate(0.05 m/s)로 천천히, 범위 밖이면 distance_rate 로 빠르게
+      법선이 없거나 오래되면 이전 거리 유지 (D* 로 점프 안 함)
+    범위 안에 닿는 거리가 없으면 닿는 거리 중 D* 에 가장 가까운 것 (거리 우선).
+
+[2.7] 팔꿈치 방향(마커를 보는 쪽) 전환 (elbow_switch)
+    두 역기구학 해(팔꿈치 +/-)는 마커를 서로 반대쪽에서 본다. 해 하나만 쓰면 처음 쪽에서만
+    따라가서, 마커를 돌리면 반대쪽이 훨씬 평행한데도 비스듬하게 따라간다.
+    -> 반대쪽 해의 psi 가 switch_deg 이상 작은 상태가 switch_hold 초 이어지면 전환.
+    전환은 관절각을 바로 반대 해로 보내지 않고(중간 자세에서 마커가 화면 밖으로 나감),
+    마커를 영상 중앙에 둔 채 q1 을 transit_rate 로 돌린다:
+      q1 을 정하면 joint2 위치가 정해지고, 광축이 마커를 지나는 q2 와 거리 D 가 유일하게 정해짐
+      (centered_from_q1). 팔이 마커 쪽으로 쭉 펴지는 자세(가상 팔꿈치 g = 0)를 지나 반대쪽으로.
+    넘어가는 길은 두 가지: 팔을 펴는 쪽(g = 0, 거리 감소) / 접는 쪽(g = pi, 거리 증가, 카메라가
+    기둥 너머에서 봄). plan_transit 이 관절 총 이동량이 작은 쪽을 고른다. 펴는 쪽은 거리가
+    transit_min_dist 이상, 접는 쪽은 transit_max_dist 이하일 때만. 둘 다 안 되면 전환하지 않는다.
+    q2_fold_limit (추종 중 접힘 제한) 은 접는 쪽 전환 동안만 적용하지 않는다.
+
 [3] 목표각으로 속도 제한을 두고 부드럽게 이동 -> des_value 발행
 
 입력  /aruco/pose (geometry_msgs/Pose), robot_state (twolink_msgs/XYpos)
@@ -174,6 +198,92 @@ def camera_ik_limited(p, D, L1, cx, cy, yaw, q_ref, q1_lim, q2_lim, branch=0, ma
     return np.array([np.clip(q[0], *q1_lim), np.clip(q[1], *q2_lim)]), d_act, False
 
 
+def virtual_elbow(p, q1, L1):
+    """가상 팔꿈치각 g: link1 방향과 joint2 -> 마커 방향 사이 각 (camera_ik_all 의 g).
+
+    g >= 0 이면 팔꿈치 + 해(pick_branch +1), g < 0 이면 - 해. g = 0 은 팔이 마커 쪽으로 펴진 자세.
+    """
+    v = p - L1 * np.array([math.cos(q1), math.sin(q1)])
+    return wrap(math.atan2(v[1], v[0]) - q1)
+
+
+def centered_from_q1(p, q1, L1, cx, cy, yaw):
+    """q1 을 정했을 때 마커를 광축 위(영상 좌우 중앙)에 두는 (q, D).
+
+    p = J2 + R(q1+q2) (c + D u),  c = [cx, cy], u = [cos(yaw), sin(yaw)]
+    -> |c + D u| = |p - J2| 에서 D, 방향 차이에서 q2.
+    """
+    v = p - L1 * np.array([math.cos(q1), math.sin(q1)])
+    c = np.array([cx, cy])
+    u = np.array([math.cos(yaw), math.sin(yaw)])
+    cu = float(c @ u)
+    D = -cu + math.sqrt(max(cu * cu - float(c @ c) + float(v @ v), 0.0))
+    w = c + D * u                                   # link2 좌표계 joint2 -> 마커
+    q2 = math.atan2(v[1], v[0]) - math.atan2(w[1], w[0]) - q1
+    return np.array([wrap(q1), wrap(q2)]), D
+
+
+def transit_feasible(p, L1, cx, cy, yaw, min_dist):
+    """팔이 펴진 자세(전환 중 카메라가 마커에 가장 가까운 순간)에서도 거리가 min_dist 이상인지."""
+    alpha = math.atan2(p[1], p[0])
+    _, D = centered_from_q1(p, alpha, L1, cx, cy, yaw)
+    return float(np.hypot(p[0], p[1])) > L1 and D >= min_dist
+
+
+def transit_step(p, q1, q1_goal, new_branch, max_step, L1, fold=False):
+    """마커를 중앙에 둔 채 q1 을 max_step 만큼 돌려 팔꿈치를 new_branch 쪽으로 넘긴다.
+
+    아직 넘어가지 않았으면 경계(via)로, 넘어갔으면 q1_goal 로.
+      fold=False: via = 마커 방향 alpha (팔이 쭉 펴지는 자세, g = 0)
+      fold=True : via = alpha + pi    (팔이 완전히 접히는 자세, g = pi, 카메라가 기둥 너머에서 봄)
+    지금 자세는 두 경계 사이 반원 위에 있으므로 via 까지의 최단 경로는 다른 경계를 지나지 않는다.
+    반환: (새 q1 (wrap), 완료 여부)
+    """
+    crossed = (1 if virtual_elbow(p, q1, L1) >= 0.0 else -1) == new_branch
+    if not crossed:
+        alpha = math.atan2(p[1], p[0]) + (math.pi if fold else 0.0)
+        to_alpha = wrap(alpha - q1)
+        dirn = 1.0 if to_alpha >= 0.0 else -1.0
+        remaining = abs(to_alpha) + max(wrap(q1_goal - alpha) * dirn, 1e-4)
+    else:
+        rem = wrap(q1_goal - q1)
+        dirn = 1.0 if rem >= 0.0 else -1.0
+        remaining = abs(rem)
+    q1_new = wrap(q1 + dirn * min(max_step, remaining))
+    done = ((1 if virtual_elbow(p, q1_new, L1) >= 0.0 else -1) == new_branch
+            and abs(wrap(q1_goal - q1_new)) < 1e-4)
+    return q1_new, done
+
+
+def plan_transit(p, q1s, q1g, new_branch, L1, cx, cy, yaw, min_dist, max_dist, allow_fold=True,
+                 n=60):
+    """팔꿈치 전환 경로 선택: 펴는 쪽 / 접는 쪽 중 관절 총 이동량(|dq1| + |dq2|)이 작은 쪽.
+
+    두 경로 모두 마커를 영상 중앙에 둔 채 q1 을 돌리는 경로(centered_from_q1)다.
+      펴는 쪽: 거리가 줄어듦 -> 최소 거리 >= min_dist 일 때만
+      접는 쪽: 거리가 늘어남, q2 가 +-180 도를 지남 -> 최대 거리 <= max_dist, allow_fold 일 때만
+    반환: {'fold', 'travel', 'dmin', 'dmax'} 또는 None (가능한 경로 없음)
+    """
+    alpha = math.atan2(p[1], p[0])
+    best = None
+    for fold in ((False, True) if allow_fold else (False,)):
+        via = alpha + (math.pi if fold else 0.0)
+        to_via = wrap(via - q1s)
+        dirn = 1.0 if to_via >= 0.0 else -1.0
+        total = abs(to_via) + max(wrap(q1g - via) * dirn, 0.0)
+        travel, prev, Ds = 0.0, None, []
+        for s in np.linspace(0.0, 1.0, n + 1):
+            q, D = centered_from_q1(p, q1s + dirn * total * s, L1, cx, cy, yaw)
+            Ds.append(D)
+            if prev is not None:
+                travel += abs(wrap(q[0] - prev[0])) + abs(wrap(q[1] - prev[1]))
+            prev = q
+        ok = min(Ds) >= min_dist if not fold else max(Ds) <= max_dist
+        if ok and (best is None or travel < best['travel']):
+            best = {'fold': fold, 'travel': travel, 'dmin': min(Ds), 'dmax': max(Ds)}
+    return best
+
+
 class VisualServoNode(Node):
     def __init__(self):
         super().__init__('visual_servo')
@@ -197,16 +307,36 @@ class VisualServoNode(Node):
         self.filter_facing = p('filter_facing', 0.3).value             # 법선 방향 필터
         self.d_min = p('distance_min', 0.15).value
         self.d_max = p('distance_max', 0.60).value
+        # 거리 선택 방식: 'weighted' (가중합 J, [2.5]) / 'band' (거리 +-tol 안에서 psi 최소, [2.6])
+        self.facing_mode = str(p('facing_mode', 'weighted').value).lower()
+        self.band_tol = p('band_tol', 0.05).value                          # [m]
+        self.band_deadband = math.radians(p('band_deadband_deg', 2.0).value)
+        self.band_rate = p('band_rate', 0.05).value                        # [m/s]
+        self.band_sing_margin = p('band_sing_margin', 0.35).value          # [rad]
+        self.band_hyst = p('band_hyst', 0.01).value                        # [m]
+        self.band_hyst_angle = math.radians(p('band_hyst_deg', 1.5).value)
+        self.D_sel = None           # band 모드: 이전에 고른 거리 (히스테리시스)
         # 역기구학 두 해 중 사용할 해: 'positive'(초기 자세 q2=+90도 쪽), 'negative', 'nearest'
         elbow = str(p('elbow', 'positive').value).lower()
         self.branch = {'positive': 1, 'negative': -1}.get(elbow, 0)
+        self.branch_param = self.branch
+        # 팔꿈치 방향 전환 (켜면 추종 시작 시 현재 자세의 방향에서 시작해, 반대쪽이 더 평행하면 넘어감)
+        self.elbow_switch = p('elbow_switch', True).value
+        self.switch_th = math.radians(p('switch_deg', 25.0).value)  # 반대쪽이 이만큼 더 평행해야
+        self.switch_hold = p('switch_hold', 1.0).value              # 그 상태가 이 시간 이상 [s]
+        self.transit_rate = p('transit_rate', 0.5).value            # 전환 중 q1 회전 속도 [rad/s]
+        self.transit_min_dist = p('transit_min_dist', 0.08).value   # 펴는 쪽 전환 최소 거리 [m]
+        self.transit_max_dist = p('transit_max_dist', 0.60).value   # 접는 쪽 전환 최대 거리 [m]
+        self.transit_allow_fold = p('transit_allow_fold', True).value  # 접는 쪽 경로 허용
+        self.better_since = None    # 반대쪽이 더 평행해진 시각
+        self.transit = None         # 전환 중 상태 {'branch', 'q1', 'D'}
         self.deadband = p('deadband', 0.008).value          # 목표각 오차 무시 범위 [rad]
-        # 마커 인식 실패 프레임이 lost_frames 개 연속이면 즉시 정지 (1: 한 프레임만 놓쳐도 정지)
-        self.lost_frames = p('lost_frames', 1).value
-        # /aruco/detected 자체가 끊긴 경우(인식 노드 정지 등)의 안전 타임아웃.
-        # 화면에 마커가 없을 때는 detected=False 로 즉시 정지하므로, 이 값은 인식 노드가
-        # 잠깐 밀릴 때 불필요하게 멈추지 않도록 여유 있게 둔다.
+        # 마커를 마지막으로 본 뒤 marker_timeout 동안은 마지막으로 확인한 위치(base 좌표)로 계속
+        # 추종하고, 그 시간 동안 한 번도 못 찾으면 정지한다. 영상 블러 등으로 한두 프레임씩
+        # 놓쳐도 멈췄다 출발하지 않게 한다. (마커 위치는 base 좌표라 팔이 움직여도 어긋나지 않음)
         self.marker_timeout = p('marker_timeout', 0.5).value  # [s]
+        # (호환용) > 0 이면 인식 실패가 lost_frames 프레임 연속일 때 즉시 정지 (예전 동작: 1)
+        self.lost_frames = p('lost_frames', 0).value
         # 목표각이 실제 관절각보다 앞설 수 있는 최대값 [rad].
         # 작을수록 정지 명령 후 로봇이 덜 미끄러지고, 클수록 빠르게 움직인다.
         self.max_lead = p('max_lead', 0.8).value
@@ -224,6 +354,11 @@ class VisualServoNode(Node):
             lim = (-a, a) if a > 0 else (-math.inf, math.inf)
             self.q1_lim = lim
             self.q2_lim = lim
+        # 두 번째 관절 접힘 제한 [rad] (0: 없음). 추종 중 이보다 더 접지 않고 거리를 양보한다.
+        # 계획된 팔꿈치 전환(접는 쪽 경로) 중에는 적용하지 않는다.
+        fold_lim = p('q2_fold_limit', 0.0).value
+        if fold_lim > 0:
+            self.q2_lim = (max(self.q2_lim[0], -fold_lim), min(self.q2_lim[1], fold_lim))
         # 특이점(팔이 완전히 접히거나 펴짐) 회피 여유 [rad]. 기본 0 = 회전 제한 없음.
         # 접힌 자세에서 떨면 0.2~0.3 으로 올린다.
         self.sing_margin = p('singularity_margin', 0.0).value  # 0: 제한 없음 (팔 완전히 접기/펴기 허용)
@@ -269,7 +404,9 @@ class VisualServoNode(Node):
             'deadband': 'deadband', 'lost_frames': 'lost_frames',
             'marker_timeout': 'marker_timeout', 'singularity_margin': 'sing_margin',
             'facing_weight': 'facing_weight', 'distance_scale': 'distance_scale',
-            'filter_facing': 'filter_facing',
+            'filter_facing': 'filter_facing', 'elbow_switch': 'elbow_switch',
+            'transit_rate': 'transit_rate', 'facing_mode': 'facing_mode',
+            'band_tol': 'band_tol', 'band_rate': 'band_rate',
         }
         self.add_on_set_parameters_callback(self.on_param_change)
 
@@ -277,10 +414,17 @@ class VisualServoNode(Node):
             f'Visual servo (IK) start: distance={self.desired_distance:.2f} m'
             + (' [DRY RUN - no commands sent]' if self.dry_run else ''))
 
-    def choose_distance(self):
-        """중앙 정렬을 지키는 자세들 중 J(D) 가 최소인 거리 D 와 그때의 psi."""
+    def choose_distance(self, branch=None, d_prev=None):
+        """중앙 정렬을 지키는 자세들 중 고른 거리 D 와 그때의 psi.
+
+        branch: 사용할 팔꿈치 해 (None 이면 현재 self.branch).
+        d_prev: band 모드 히스테리시스용 이전 선택 거리.
+        """
+        branch = self.branch if branch is None else branch
         facing_ok = (self.facing_weight > 0 and self.normal_ang is not None
                      and time.monotonic() - self.normal_time < 0.5)
+        if self.facing_mode == 'band':
+            return self.choose_distance_band(branch, d_prev, facing_ok)
         if not facing_ok:
             return self.desired_distance, None
         want = self.normal_ang + math.pi        # 광축이 바라봐야 할 방향 (-n)
@@ -293,7 +437,7 @@ class VisualServoNode(Node):
                 self.q_cmd, self.sing_margin)
             if not reachable:
                 continue
-            q = near(pick_branch(sols, self.branch, self.q_cmd)[0], self.q_cmd)
+            q = near(pick_branch(sols, branch, self.q_cmd)[0], self.q_cmd)
             if not (self.q1_lim[0] <= q[0] <= self.q1_lim[1]
                     and self.q2_lim[0] <= q[1] <= self.q2_lim[1]):
                 continue
@@ -305,6 +449,71 @@ class VisualServoNode(Node):
         if best is None:
             return self.desired_distance, None
         return best[1], best[2]
+
+    def choose_distance_band(self, branch, d_prev, facing_ok):
+        """[2.6] 거리 우선: D* +- band_tol 안에서 psi 가 작은 거리 (데드밴드 + 히스테리시스)."""
+        D0, tol = self.desired_distance, self.band_tol
+        d_prev = D0 if d_prev is None else d_prev
+        want = self.normal_ang + math.pi if facing_ok else None
+        n = int(round(2 * tol / 0.001))
+        cands = [float(D) for D in np.linspace(D0 - tol, D0 + tol, n + 1)]
+        if D0 - tol <= d_prev <= D0 + tol:
+            cands.append(d_prev)    # 이전 선택도 후보 -> 변화가 없으면 정확히 그대로 유지
+
+        def evaluate(D):
+            """(cost, psi, safe) 또는 닿지 않으면 None."""
+            if D <= 0.0:
+                return None
+            sols, _, ok = camera_ik_all(self.p_marker, D, self.L1, self.cam_x, self.cam_y,
+                                        self.cam_yaw, self.q_cmd, 0.0)
+            if not ok:
+                return None
+            q = near(pick_branch(sols, branch, self.q_cmd)[0], self.q_cmd)
+            if not (self.q1_lim[0] <= q[0] <= self.q1_lim[1]
+                    and self.q2_lim[0] <= q[1] <= self.q2_lim[1]):
+                return None
+            psi = None if want is None else wrap(q[0] + q[1] + self.cam_yaw - want)
+            cost = 0.0 if psi is None else max(0.0, abs(psi) - self.band_deadband) ** 2
+            g = abs(virtual_elbow(self.p_marker, q[0], self.L1))
+            return cost, psi, self.band_sing_margin <= g <= math.pi - self.band_sing_margin
+
+        best = best_sing = None
+        for D in cands:
+            e = evaluate(D)
+            if e is None:
+                continue
+            # 각도가 충분히 작은 후보(비용 0)끼리는 D* 에 가장 가까운 것 (거리 우선).
+            # 법선이 없으면 이전 선택 유지 (D* 로 끌려가지 않게)
+            if want is None:
+                key = (0.0, 0.0, abs(D - d_prev))
+            else:
+                key = (round(e[0], 12), round(abs(D - D0), 6), abs(D - d_prev))
+            if e[2] and (best is None or key < best[0]):
+                best = (key, D, e[1])
+            if not e[2] and (best_sing is None or key < best_sing[0]):
+                best_sing = (key, D, e[1])
+        need_safe = best is not None      # 여유를 지키는 후보가 있었으면 이전 선택도 지켜야 함
+        best = best or best_sing
+        if best is not None and want is not None and D0 - tol <= d_prev <= D0 + tol:
+            # 히스테리시스 (노이즈로 데드밴드 경계를 넘나들어도 거리가 따라 흔들리지 않게):
+            #  - 이전 선택은 |psi| 가 데드밴드 + band_hyst_angle 을 넘을 때만 떠난다
+            #  - 그 안이면, 각도 조건을 만족하면서 D* 에 band_hyst 이상 가까운 후보가 있을 때만 옮김
+            e = evaluate(d_prev)
+            prev_ok = (e is not None and (e[2] or not need_safe)
+                       and abs(e[1]) <= self.band_deadband + self.band_hyst_angle)
+            closer = (best[0][0] == 0.0
+                      and abs(best[1] - D0) < abs(d_prev - D0) - self.band_hyst)
+            if prev_ok and not closer:
+                return d_prev, e[1]
+        if best is not None:
+            return best[1], best[2]
+        # 범위 안은 닿지 않음 -> 거리 우선: 닿는 거리 중 D* 에 가장 가까운 것
+        grid = np.arange(self.d_min, self.d_max + 1e-9, 0.005)
+        for D in sorted(grid, key=lambda D: abs(D - D0)):
+            e = evaluate(float(D))
+            if e is not None:
+                return float(D), e[1]
+        return D0, None
 
     def on_param_change(self, params):
         for prm in params:
@@ -330,7 +539,9 @@ class VisualServoNode(Node):
         self.q_time = time.monotonic()
 
     def clip_q(self, q):
-        """목표각을 관절 제한 안으로 (기본: 제한 없음)."""
+        """목표각을 관절 제한 안으로 (기본: 제한 없음). 접는 쪽 전환 중에는 q2 를 자르지 않는다."""
+        if self.transit is not None and self.transit.get('fold'):
+            return np.array([np.clip(q[0], *self.q1_lim), q[1]])
         return np.array([np.clip(q[0], *self.q1_lim), np.clip(q[1], *self.q2_lim)])
 
     def estimate_q(self):
@@ -343,15 +554,26 @@ class VisualServoNode(Node):
             self.missed = 0
             return
         self.missed += 1
-        if self.missed >= self.lost_frames and self.tracking:
+        if self.lost_frames > 0 and self.missed >= self.lost_frames and self.tracking:
             self.stop_now('Marker lost')
+
+    def marker_fresh(self, now):
+        """추종을 계속해도 되는지: 마지막으로 본 지 marker_timeout 이내 (+ 호환용 lost_frames)."""
+        return (self.p_marker is not None
+                and now - self.marker_time < self.marker_timeout
+                and (self.lost_frames <= 0 or self.missed < self.lost_frames))
 
     def stop_now(self, reason):
         """추종을 멈추고 로봇을 지금 위치에 즉시 정지시킨다."""
         self.tracking = False
+        self.better_since = None
         if self.q is None:
+            self.transit = None
             return
+        # 정지 자세는 전환을 취소하기 전에 계산 (접는 쪽 전환 중이면 q2 를 제한으로 자르지 않고
+        # 지금 자세 그대로 멈춤)
         self.q_cmd = self.estimate_q()
+        self.transit = None         # 전환 중이었으면 취소 (다시 찾으면 그때 자세에서 판단)
         self.publish(self.q_cmd)    # 타이머를 기다리지 않고 바로 정지 명령
         self.get_logger().warning(f'{reason} -> STOP at q=({self.q_cmd[0]:+.3f},{self.q_cmd[1]:+.3f})')
 
@@ -399,9 +621,7 @@ class VisualServoNode(Node):
         if self.q_cmd is None:
             self.q_cmd = self.q.copy()
 
-        marker_ok = (self.p_marker is not None
-                     and now - self.marker_time < self.marker_timeout
-                     and self.missed < self.lost_frames)
+        marker_ok = self.marker_fresh(now)
         if not marker_ok:
             if self.tracking:
                 self.stop_now('Marker timeout')
@@ -414,19 +634,39 @@ class VisualServoNode(Node):
             self.get_logger().info('Marker found -> tracking')
             self.q_cmd = self.estimate_q()
             self.D_eff = self.marker_range   # 거리는 지금 거리에서 시작 (방향부터 맞춤)
+            self.D_sel = None
             self.tracking = True
+            if self.elbow_switch or self.branch_param == 0:
+                # 지금 자세의 팔꿈치 방향에서 시작 (반대 해로 가며 팔을 크게 휘두르지 않게)
+                g = virtual_elbow(self.p_marker, self.q_cmd[0], self.L1)
+                self.branch = 1 if g >= 0.0 else -1
 
+        if self.missed > 0:
+            self.log_throttled(
+                f'Marker not seen {now - self.marker_time:.2f}s -> tracking last position',
+                period=0.25)
         # 거리 목표: 거리 + 정면 각도 절충 (2순위). 천천히 이동 -> 방향(중앙)이 먼저 맞음
-        D_target, self.psi = self.choose_distance()
-        step = self.distance_rate * self.dt
+        D_target, self.psi = self.choose_distance(d_prev=self.D_sel)
+        self.D_sel = D_target
+        rate = self.distance_rate
+        if (self.facing_mode == 'band'
+                and abs(self.D_eff - self.desired_distance) <= self.band_tol + 1e-6):
+            rate = self.band_rate           # 범위 안: 천천히 (각도 노이즈 평균화)
+        step = rate * self.dt
         self.D_eff += float(np.clip(D_target - self.D_eff, -step, step))
 
-        # [2] 역기구학으로 목표 관절각 (마커를 세로선 위, 거리 D_eff 에)
-        q_goal, D, ok = camera_ik_limited(
-            self.p_marker, self.D_eff, self.L1,
-            self.cam_x, self.cam_y, self.cam_yaw, self.q_cmd, self.q1_lim, self.q2_lim,
-            branch=self.branch, margin=self.sing_margin)
-        self.D_eff = D                      # 닿지 않는 거리면 가능한 거리로 (적분 누적 방지)
+        if self.transit is not None:
+            # [2.7] 팔꿈치 전환 중: 마커를 중앙에 둔 채 q1 을 돌려 반대쪽으로
+            q_goal, D = self.transit_goal()
+            ok = False
+        else:
+            # [2] 역기구학으로 목표 관절각 (마커를 세로선 위, 거리 D_eff 에)
+            q_goal, D, ok = camera_ik_limited(
+                self.p_marker, self.D_eff, self.L1,
+                self.cam_x, self.cam_y, self.cam_yaw, self.q_cmd, self.q1_lim, self.q2_lim,
+                branch=self.branch, margin=self.sing_margin)
+            self.D_eff = D                  # 닿지 않는 거리면 가능한 거리로 (적분 누적 방지)
+            self.consider_switch(now)
         reachable = ok and abs(D - self.desired_distance) < 0.005
         self.q_goal = q_goal
 
@@ -450,8 +690,67 @@ class VisualServoNode(Node):
             f'marker base=({self.p_marker[0]:+.3f},{self.p_marker[1]:+.3f}) '
             f'| IK goal q=({q_goal[0]:+.3f},{q_goal[1]:+.3f})'
             f' D={D:.2f}{"" if reachable else f"->{self.desired_distance:.2f}"}'
-            f'{"" if self.psi is None else f" psi={math.degrees(self.psi):+.0f}deg"} '
+            f'{"" if self.psi is None else f" psi={math.degrees(self.psi):+.0f}deg"}'
+            f' elbow={self.branch:+d}{" SWITCHING" if self.transit is not None else ""} '
             f'| q=({self.q[0]:+.3f},{self.q[1]:+.3f}) cmd=({self.q_cmd[0]:+.3f},{self.q_cmd[1]:+.3f})')
+
+    def consider_switch(self, now):
+        """반대쪽 팔꿈치 해가 switch_deg 이상 더 평행한 상태가 switch_hold 동안 이어지면 전환 시작."""
+        if not self.elbow_switch or self.psi is None or self.branch == 0:
+            self.better_since = None
+            return
+        if self.missed > 0:
+            return                  # 마커를 놓친 동안은 전환 판단 보류
+        other = -self.branch
+        D_o, psi_other = self.choose_distance(branch=other)
+        plan = None
+        if psi_other is not None and abs(self.psi) - abs(psi_other) > self.switch_th:
+            sols, _, _ = camera_ik_all(self.p_marker, D_o, self.L1, self.cam_x, self.cam_y,
+                                       self.cam_yaw, self.q_cmd, 0.0)
+            q1g = pick_branch(sols, other, self.q_cmd)[0][0]
+            plan = plan_transit(self.p_marker, wrap(float(self.q_cmd[0])), q1g, other,
+                                self.L1, self.cam_x, self.cam_y, self.cam_yaw,
+                                self.transit_min_dist, self.transit_max_dist,
+                                self.transit_allow_fold)
+        better = plan is not None
+        if not better:
+            self.better_since = None
+            return
+        if self.better_since is None:
+            self.better_since = now
+            return
+        if now - self.better_since >= self.switch_hold:
+            self.transit = {'branch': other, 'q1': wrap(float(self.q_cmd[0])),
+                            'fold': plan['fold']}
+            self.better_since = None
+            self.get_logger().info(
+                f'Elbow switch {self.branch:+d} -> {other:+d} via '
+                f'{"fold" if plan["fold"] else "straight"} '
+                f'(joint travel {math.degrees(plan["travel"]):.0f}deg, '
+                f'D {plan["dmin"]:.2f}~{plan["dmax"]:.2f} m): '
+                f'psi {math.degrees(self.psi):+.0f}deg -> {math.degrees(psi_other):+.0f}deg')
+
+    def transit_goal(self):
+        """전환 중 이번 주기의 목표 관절각 (마커는 계속 영상 좌우 중앙)."""
+        tr = self.transit
+        D_o, _ = self.choose_distance(branch=tr['branch'])
+        sols, _, _ = camera_ik_all(self.p_marker, D_o, self.L1, self.cam_x, self.cam_y,
+                                   self.cam_yaw, self.q_cmd, 0.0)
+        q1_goal = pick_branch(sols, tr['branch'], self.q_cmd)[0][0]
+        # 마커를 놓친 동안은 q1 진행을 멈춘다 (안 보이는 채로 팔을 펴며 크게 돌지 않게)
+        step = 0.0 if self.missed > 0 else self.transit_rate * self.dt
+        tr['q1'], done = transit_step(self.p_marker, tr['q1'], q1_goal, tr['branch'],
+                                      step, self.L1, fold=tr.get('fold', False))
+        q, D = centered_from_q1(self.p_marker, tr['q1'], self.L1,
+                                self.cam_x, self.cam_y, self.cam_yaw)
+        q = self.clip_q(near(q, self.q_cmd))
+        if done:
+            self.branch, self.transit = tr['branch'], None
+            self.q_cmd = self.clip_q(self.q_cmd)   # 접는 쪽 전환이 끝나면 다시 접힘 제한 안으로
+            self.D_sel = None
+            self.D_eff = D                  # 새 쪽에서 지금 거리부터 이어서
+            self.get_logger().info(f'Elbow switch done (elbow {self.branch:+d})')
+        return q, D
 
     def publish(self, q):
         if self.dry_run:
