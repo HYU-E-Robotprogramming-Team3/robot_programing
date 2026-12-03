@@ -64,6 +64,14 @@ def generate_launch_description():
         condition=IfCondition(use_gazebo)  # Execute only if use_gazebo is true
     )
 
+    # Moves the textured ArUco plate in Gazebo to the marker pose estimated by visual_servo
+    aruco_display = Node(
+        package='twolink_gazebo',
+        executable='aruco_display.py',
+        parameters=[{'robot_base': 'twolinkbotO::base_link'}],
+        condition=IfCondition(use_gazebo),
+    )
+
     load_joint_trajectory_controller = ExecuteProcess(
         cmd=['ros2', 'control', 'load_controller', '--set-state', 'active',
              'joint_trajectory_controller'],
@@ -86,6 +94,7 @@ def generate_launch_description():
         gazebo_launch,
         robot_state_publisher_node,
         robot_spawn_node,
+        aruco_display,
         load_joint_trajectory_controller,
         rviz_node
     ])

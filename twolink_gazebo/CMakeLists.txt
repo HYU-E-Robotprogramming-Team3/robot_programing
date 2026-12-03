@@ -8,11 +8,13 @@ install(DIRECTORY
   urdf
   config
   meshes
+  models
   worlds
   DESTINATION share/${PROJECT_NAME}
 )
 
 install(PROGRAMS
+  scripts/aruco_display.py
   scripts/dummy_data_publisher.py
   scripts/joint_publisher.py
   DESTINATION lib/${PROJECT_NAME}

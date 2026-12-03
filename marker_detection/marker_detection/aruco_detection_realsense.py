@@ -22,7 +22,11 @@ class ArucoDetectorNode_Realsense(Node):
 
         # 아루코 설정
         self.aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
-        self.aruco_params = cv2.aruco.DetectorParameters_create()
+        # OpenCV < 4.7: DetectorParameters_create(), OpenCV >= 4.7: DetectorParameters()
+        if hasattr(cv2.aruco, 'DetectorParameters_create'):
+            self.aruco_params = cv2.aruco.DetectorParameters_create()
+        else:
+            self.aruco_params = cv2.aruco.DetectorParameters()
         self.marker_length = 0.06 # m
         # 추종할 마커 ID (-1이면 가장 크게 보이는 마커)
         self.target_id = self.declare_parameter('target_id', -1).value
