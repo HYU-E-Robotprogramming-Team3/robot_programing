@@ -1,6 +1,7 @@
 import os
 from launch import LaunchDescription
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch.substitutions import Command, FindExecutable, LaunchConfiguration
 from launch.conditions import IfCondition
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription
@@ -36,12 +37,12 @@ def generate_launch_description():
     )
 
     # Robot description
-    robot_description = Command([
+    robot_description = ParameterValue(Command([
         FindExecutable(name='xacro'), ' ',
         PathJoinSubstitution([
             FindPackageShare('twolink_gazebo'), 'urdf', 'twolinkbot.urdf.xacro'
         ])
-    ])
+    ]), value_type=str)
 
     # Nodes
     robot_state_publisher_node = Node(
