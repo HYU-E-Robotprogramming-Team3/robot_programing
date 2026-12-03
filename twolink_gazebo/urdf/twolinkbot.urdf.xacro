@@ -122,58 +122,6 @@
   </gazebo>
 
   
-  <!-- Camera-center workspace: |L1 - |camera offset|| to L1 + |camera offset|. -->
-  <link name="reach_area">
-    <visual>
-      <geometry><mesh filename="file://$(find twolink_gazebo)/meshes/reach_area.stl"/></geometry>
-      <material name="reach_area_color"><color rgba="0.1 0.4 1.0 0.2"/></material>
-    </visual>
-  </link>
-  <joint name="reach_area_fixed" type="fixed">
-    <parent link="base_link"/><child link="reach_area"/>
-    <origin xyz="0 0 0.228"/>
-  </joint>
-  <gazebo reference="reach_area">
-    <material>Gazebo/Blue</material>
-    <transparency>0.8</transparency>
-  </gazebo>
-
-  <link name="reach_outer">
-    <visual>
-      <geometry><mesh filename="file://$(find twolink_gazebo)/meshes/reach_outer.stl"/></geometry>
-      <material name="reach_outer_color"><color rgba="0.1 0.8 0.2 0.8"/></material>
-    </visual>
-  </link>
-  <joint name="reach_outer_fixed" type="fixed">
-    <parent link="base_link"/><child link="reach_outer"/>
-    <origin xyz="0 0 0.23"/>
-  </joint>
-  <gazebo reference="reach_outer"><material>Gazebo/Green</material></gazebo>
-
-  <link name="reach_inner">
-    <visual>
-      <geometry><mesh filename="file://$(find twolink_gazebo)/meshes/reach_inner.stl"/></geometry>
-      <material name="reach_inner_color"><color rgba="1.0 0.5 0.0 0.8"/></material>
-    </visual>
-  </link>
-  <joint name="reach_inner_fixed" type="fixed">
-    <parent link="base_link"/><child link="reach_inner"/>
-    <origin xyz="0 0 0.23"/>
-  </joint>
-  <gazebo reference="reach_inner"><material>Gazebo/Orange</material></gazebo>
-
-  <link name="camera_reach_point">
-    <visual>
-      <geometry><sphere radius="0.008"/></geometry>
-      <material name="camera_point_color"><color rgba="1.0 0.1 0.1 1.0"/></material>
-    </visual>
-  </link>
-  <joint name="camera_reach_point_fixed" type="fixed">
-    <parent link="link2"/><child link="camera_reach_point"/>
-    <origin xyz="0.06 0.05 0"/>
-  </joint>
-  <gazebo reference="camera_reach_point"><material>Gazebo/Red</material></gazebo>
-
   <ros2_control name="GazeboSystem" type="system">
     <hardware>
         <plugin>gazebo_ros2_control/GazeboSystem</plugin>

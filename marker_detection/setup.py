@@ -13,8 +13,8 @@ setup(
     ],
     install_requires=['setuptools'],
     zip_safe=True,
-    maintainer='lsh',
-    maintainer_email='lsh@todo.todo',
+    maintainer='robot_programing team',
+    maintainer_email='todo@todo.todo',
     description='TODO: Package description',
     license='Apache-2.0',
     extras_require={
