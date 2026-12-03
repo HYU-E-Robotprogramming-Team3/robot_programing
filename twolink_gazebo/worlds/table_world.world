@@ -1,24 +1,5 @@
 <sdf version='1.7'>
   <world name='default'>
-    <plugin name='aruco_visualization_state' filename='libgazebo_ros_state.so'>
-      <ros><namespace>/aruco_visualization</namespace></ros>
-      <update_rate>10</update_rate>
-    </plugin>
-    <model name='detected_aruco'>
-      <static>true</static>
-      <pose>0 0 -2 0 0 0</pose>
-      <link name='display'>
-        <visual name='marker'>
-          <cast_shadows>false</cast_shadows>
-          <geometry><box><size>0.004 0.06 0.06</size></box></geometry>
-          <material>
-            <ambient>0.05 0.3 1 1</ambient>
-            <diffuse>0.05 0.3 1 1</diffuse>
-            <emissive>0.05 0.15 0.5 1</emissive>
-          </material>
-        </visual>
-      </link>
-    </model>
     <light name='sun' type='directional'>
       <cast_shadows>1</cast_shadows>
       <pose>0 0 10 0 -0 0</pose>
