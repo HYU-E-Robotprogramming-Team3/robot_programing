@@ -13,6 +13,7 @@ install(DIRECTORY
 )
 
 install(PROGRAMS
+  scripts/aruco_display.py
   scripts/dummy_data_publisher.py
   scripts/joint_publisher.py
   DESTINATION lib/${PROJECT_NAME}

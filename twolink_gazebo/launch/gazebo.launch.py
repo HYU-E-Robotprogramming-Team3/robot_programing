@@ -18,6 +18,7 @@ def generate_launch_description():
     )
     
     use_gazebo = LaunchConfiguration('use_gazebo')
+    robot_name = 'twolinkbotO'
 
     # Gazebo world configuration
     world_file_name = 'table_world.world'
@@ -56,12 +57,19 @@ def generate_launch_description():
         package='gazebo_ros', 
         executable='spawn_entity.py',
         arguments=['-topic', 'robot_description',
-                   '-entity', 'twolinkbotO',
+                   '-entity', robot_name,
                     '-x', '0.4',
                     '-y', '0.05',
                     '-z', '1.015'],
         output='screen',
         condition=IfCondition(use_gazebo)  # Execute only if use_gazebo is true
+    )
+
+    aruco_display = Node(
+        package='twolink_gazebo',
+        executable='aruco_display.py',
+        parameters=[{'robot_base': f'{robot_name}::base_link'}],
+        condition=IfCondition(use_gazebo),
     )
 
     load_joint_trajectory_controller = ExecuteProcess(
@@ -86,6 +94,7 @@ def generate_launch_description():
         gazebo_launch,
         robot_state_publisher_node,
         robot_spawn_node,
+        aruco_display,
         load_joint_trajectory_controller,
         rviz_node
     ])

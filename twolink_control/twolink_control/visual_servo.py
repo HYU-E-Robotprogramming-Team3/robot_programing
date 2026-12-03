@@ -289,7 +289,7 @@ class VisualServoNode(Node):
         super().__init__('visual_servo')
 
         p = self.declare_parameter
-        self.desired_distance = p('desired_distance', 0.30).value   # [m]
+        self.desired_distance = p('desired_distance', 0.40).value   # [m]
         self.max_joint_vel = p('max_joint_vel', 3.0).value  # [rad/s]
         self.gain = p('gain', 10.0).value                   # 목표각 추종 게인 [1/s]
         # 마커 추정 필터 (1: 필터 없음). 방향(좌우)은 픽셀 기반이라 정확 -> 빠르게 반영,
