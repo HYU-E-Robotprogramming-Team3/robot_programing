@@ -22,22 +22,20 @@
     g 가 0 또는 pi 근처(팔이 완전히 펴짐/접힘)는 특이점이라 마커가 조금만 흔들려도
     해가 크게 튄다 -> |g| 를 [m, pi - m] 안으로 제한 (singularity_margin).
     D 로는 팔이 닿지 않거나 관절 범위를 넘으면, 범위 안에서 마커를 중앙에 두는
-    해 중 거리가 D 에 가장 가까운 해를 고른다 (방향 우선, 거리 2순위).
+    해 중 목표 거리와 가장 가까운 해를 고른다 (거리 우선, 정면각도 보조).
 
     연속 관절각: 보드는 관절각을 (-pi, pi] 로 잘라서 보고하지만 목표각은 wrap 하지
     않는다. 같은 각도를 3.27 / -3.01 처럼 다른 표현으로 번갈아 보내면 보드가 오차를
     약 2pi 로 보고 반대로 휘두른다(발작). -> 측정값을 이어 붙여 연속 각도로 추적하고
     목표각도 항상 그 연속 각도로 보낸다 (표현이 뒤집히지 않음). 관절 제한은 기본 없음.
 
-[2.5] 거리 선택 (방향 1순위, 거리/정면 2순위)
-    중앙 정렬(마커를 광축 위에)은 항상 지키는 조건이다. 그래도 자유도가 1개 남는데
-    (거리 D), D 에 따라 카메라가 마커를 보는 각도 psi 가 달라진다.
+[2.5] 거리 우선 선택
+    후보 거리의 목표 거리 오차를 1차 기준으로 하고, 그 다음 정면각도 오차를
+    보조 기준으로 선택한다. 마커 법선 정보가 없으면 desired_distance 를 직접 사용한다.
       n      = R(q_marker)[:, 2]                 (마커 법선, 카메라 좌표계)
       n_w    = n_x * x + n_z * d                  (마커 법선, base 수평면)
       psi(D) = (IK(D) 의 광축 각) - atan2(-n_w)   (0 = 마커와 평행하게 정면)
-      J(D)   = ((D - D*) / s_d)^2 + w_psi * (psi(D) / s_psi)^2
-    J 가 최소인 D 를 고르고, 거리 목표를 그 D 로 천천히 옮긴다.
-    (2자유도라 위치와 정면 각도를 동시에 정확히 맞출 수는 없어 가중 비용으로 절충)
+      key(D) = (|D_actual - D*|, |psi(D)| * facing_weight)
 
 [3] 목표각으로 속도 제한을 두고 부드럽게 이동 -> des_value 발행
 
@@ -153,7 +151,7 @@ def camera_ik_limited(p, D, L1, cx, cy, yaw, q_ref, q1_lim, q2_lim, branch=0, ma
     """관절 한계를 고려한 역기구학 (두 해 중 branch 로 하나만 사용).
 
     목표 거리 D 의 해가 관절 한계 밖이면, 마커를 영상 중앙에 두는 해 중에서
-    한계 안에 있고 거리가 D 에 가장 가까운 해를 고른다 (방향 우선, 거리 2순위).
+    한계 안에 있고 거리가 D 에 가장 가까운 해를 고른다 (거리 우선, 정면각도 보조).
     반환: (q, D_actual, ok)  ok=False 면 한계 안의 해가 없어 가장 가까운 해를 잘라서 반환
     """
     def inside(q):
@@ -278,11 +276,12 @@ class VisualServoNode(Node):
             + (' [DRY RUN - no commands sent]' if self.dry_run else ''))
 
     def choose_distance(self):
-        """중앙 정렬을 지키는 자세들 중 J(D) 가 최소인 거리 D 와 그때의 psi."""
+        """거리 목표를 최우선으로, 정면각도를 보조 기준으로 선택한다."""
         facing_ok = (self.facing_weight > 0 and self.normal_ang is not None
                      and time.monotonic() - self.normal_time < 0.5)
         if not facing_ok:
             return self.desired_distance, None
+
         want = self.normal_ang + math.pi        # 광축이 바라봐야 할 방향 (-n)
         best = None
         n = int(round((self.d_max - self.d_min) / 0.01))
@@ -297,11 +296,17 @@ class VisualServoNode(Node):
             if not (self.q1_lim[0] <= q[0] <= self.q1_lim[1]
                     and self.q2_lim[0] <= q[1] <= self.q2_lim[1]):
                 continue
+
             psi = wrap(q[0] + q[1] + self.cam_yaw - want)
-            cost = (((D - self.desired_distance) / self.distance_scale) ** 2
-                    + self.facing_weight * (psi / self.facing_scale) ** 2)
-            if best is None or cost < best[0]:
-                best = (cost, D, psi)
+
+            # 사전 기준: 목표 거리와의 오차
+            # 보조 기준: 정면각도 오차
+            # 각도 우선 로직과 달리 거리 오차가 하나라도 작으면 항상 그 후보를 택한다.
+            key = (abs(d_act - self.desired_distance),
+                   abs(wrap(psi)) * self.facing_weight)
+            if best is None or key < best[0]:
+                best = (key, D, psi)
+
         if best is None:
             return self.desired_distance, None
         return best[1], best[2]
