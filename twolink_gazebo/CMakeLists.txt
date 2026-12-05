@@ -25,6 +25,7 @@ install(DIRECTORY
   DESTINATION share/${PROJECT_NAME}
 )
 install(PROGRAMS
+  scripts/aruco_display.py
   scripts/dummy_data_publisher.py
   scripts/joint_publisher.py
   scripts/marker_display.py
