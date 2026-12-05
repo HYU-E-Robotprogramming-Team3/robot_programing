@@ -64,6 +64,14 @@ def generate_launch_description():
         condition=IfCondition(use_gazebo)  # Execute only if use_gazebo is true
     )
 
+    # 인식한 마커의 위치로 Gazebo의 ArUco 텍스처 판을 옮긴다.
+    aruco_display_node = Node(
+        package='twolink_gazebo',
+        executable='aruco_display.py',
+        parameters=[{'robot_base': 'twolinkbotO::base_link'}],
+        condition=IfCondition(use_gazebo)
+    )
+
     load_joint_trajectory_controller = ExecuteProcess(
         cmd=['ros2', 'control', 'load_controller', '--set-state', 'active',
              'joint_trajectory_controller'],
@@ -102,6 +110,7 @@ def generate_launch_description():
         gazebo_launch,
         robot_state_publisher_node,
         robot_spawn_node,
+        aruco_display_node,
         load_joint_trajectory_controller,
         rviz_node,
         marker_display_node,
