@@ -18,3 +18,6 @@ __pycache__/
 
 # course materials (local only)
 file/
+
+# previous implementation snapshot of main@1aca3ae (local only)
+1aca3ae/
