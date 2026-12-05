@@ -1,13 +1,19 @@
-# colcon output (if the repo is used directly as a workspace)
+# colcon output (repo root is the workspace)
 build/
 install/
 log/
 
+# python
 __pycache__/
 *.pyc
 *.egg-info/
 .pytest_cache/
-.venv/
+
+# rosbag recordings (share via drive, not git)
+*.db3
+*.mcap
+
+# editor
 .vscode/
 
 # course materials (local only)

@@ -3,36 +3,27 @@
 <package format="3">
   <name>twolink_gazebo</name>
   <version>0.0.0</version>
-  <description>Two-link robot URDF, RViz and Gazebo simulation</description>
-  <maintainer email="todo@todo.todo">robot_programing team</maintainer>
-  <license>Apache-2.0</license>
+  <description>TODO: Package description</description>
+  <maintainer email="msi@todo.todo">msi</maintainer>
+  <license>TODO: License declaration</license>
+
+  <depend>rclcpp</depend>
+  <depend>trajectory_msgs</depend>
+  <depend>ros2_control</depend>
+  <depend>ros2_controllers</depend>
+  <depend>gazebo_ros</depend>
+
+  <build_depend>rclpy</build_depend>
+  <build_depend>rosidl_default_generators</build_depend>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
 
-  <!-- URDF / RViz -->
-  <exec_depend>xacro</exec_depend>
-  <exec_depend>robot_state_publisher</exec_depend>
-  <exec_depend>joint_state_publisher_gui</exec_depend>
-  <exec_depend>rviz2</exec_depend>
-
-  <!-- Gazebo + ros2_control -->
-  <exec_depend>gazebo_ros</exec_depend>
-  <exec_depend>gazebo_plugins</exec_depend>
-  <exec_depend>gazebo_ros2_control</exec_depend>
-  <exec_depend>controller_manager</exec_depend>
-  <exec_depend>joint_trajectory_controller</exec_depend>
-  <exec_depend>ros2controlcli</exec_depend>
-
-  <!-- scripts/*.py -->
   <exec_depend>rclpy</exec_depend>
-  <exec_depend>gazebo_msgs</exec_depend>
-  <exec_depend>visualization_msgs</exec_depend>
-  <exec_depend>sensor_msgs</exec_depend>
-  <exec_depend>trajectory_msgs</exec_depend>
-  <exec_depend>twolink_msgs</exec_depend>
+  <exec_depend>rosidl_default_runtime</exec_depend>
+
+  <member_of_group>rosidl_interface_packages</member_of_group>
 
   <export>
     <build_type>ament_cmake</build_type>
-    <gazebo_ros gazebo_model_path="${prefix}/models"/>
   </export>
 </package>

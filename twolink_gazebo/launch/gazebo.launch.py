@@ -1,7 +1,6 @@
 import os
 from launch import LaunchDescription
 from launch_ros.actions import Node
-from launch_ros.parameter_descriptions import ParameterValue
 from launch.substitutions import Command, FindExecutable, LaunchConfiguration
 from launch.conditions import IfCondition
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription
@@ -37,12 +36,12 @@ def generate_launch_description():
     )
 
     # Robot description
-    robot_description = ParameterValue(Command([
+    robot_description = Command([
         FindExecutable(name='xacro'), ' ',
         PathJoinSubstitution([
             FindPackageShare('twolink_gazebo'), 'urdf', 'twolinkbot.urdf.xacro'
         ])
-    ]), value_type=str)
+    ])
 
     # Nodes
     robot_state_publisher_node = Node(
@@ -64,14 +63,6 @@ def generate_launch_description():
         condition=IfCondition(use_gazebo)  # Execute only if use_gazebo is true
     )
 
-    # Moves the textured ArUco plate in Gazebo to the marker pose estimated by visual_servo
-    aruco_display = Node(
-        package='twolink_gazebo',
-        executable='aruco_display.py',
-        parameters=[{'robot_base': 'twolinkbotO::base_link'}],
-        condition=IfCondition(use_gazebo),
-    )
-
     load_joint_trajectory_controller = ExecuteProcess(
         cmd=['ros2', 'control', 'load_controller', '--set-state', 'active',
              'joint_trajectory_controller'],
@@ -83,8 +74,6 @@ def generate_launch_description():
         package='rviz2',
         executable='rviz2',
         name='rviz2',
-        arguments=['-d', PathJoinSubstitution([
-            FindPackageShare('twolink_gazebo'), 'config', 'rviz.rviz'])],
         output='screen'
     )
 
@@ -94,7 +83,6 @@ def generate_launch_description():
         gazebo_launch,
         robot_state_publisher_node,
         robot_spawn_node,
-        aruco_display,
         load_joint_trajectory_controller,
         rviz_node
     ])
