@@ -19,6 +19,7 @@ install(DIRECTORY
     urdf
     config
     meshes
+    models
     scripts
     twolink_gazebo
     worlds
@@ -28,6 +29,7 @@ install(PROGRAMS
   scripts/dummy_data_publisher.py
   scripts/joint_publisher.py
   scripts/marker_display.py
+  scripts/aruco_display.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

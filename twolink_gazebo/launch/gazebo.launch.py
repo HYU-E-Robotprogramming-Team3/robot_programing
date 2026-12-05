@@ -96,6 +96,15 @@ def generate_launch_description():
         output='screen'
     )
 
+    # Moves a textured ArUco plate in Gazebo to the marker shown by marker_display.
+    aruco_display_node = Node(
+        package='twolink_gazebo',
+        executable='aruco_display.py',
+        parameters=[{'robot_base': 'twolinkbotO::base_link'}],
+        output='screen',
+        condition=IfCondition(use_gazebo)
+    )
+
     # Return the LaunchDescription
     return LaunchDescription([
         use_gazebo_arg,
@@ -105,5 +114,6 @@ def generate_launch_description():
         load_joint_trajectory_controller,
         rviz_node,
         marker_display_node,
-        joint_publisher_node
+        joint_publisher_node,
+        aruco_display_node
     ])

@@ -33,4 +33,26 @@
         </inertial>
     </xacro:macro>
 
+    <!-- A ring of visual-only segments centered on the enclosing link axis. -->
+    <xacro:macro name="orbit_ring" params="name radius height color width:=0.003 dash_ratio:=1.05 segment:=0">
+        <xacro:property name="step" value="${2 * pi / 48}"/>
+        <xacro:property name="angle" value="${segment * step}"/>
+        <xacro:property name="center_radius" value="${radius * cos(step / 2)}"/>
+        <visual name="${name}_${segment}">
+            <origin xyz="${center_radius * cos(angle)} ${center_radius * sin(angle)} ${height}"
+                    rpy="0 0 ${angle + pi / 2}"/>
+            <geometry>
+                <box size="${2 * radius * sin(step / 2) * dash_ratio} ${width} ${width}"/>
+            </geometry>
+            <material name="${name}_color">
+                <color rgba="${color}"/>
+            </material>
+        </visual>
+        <xacro:if value="${segment + 1 &lt; 48}">
+            <xacro:orbit_ring name="${name}" radius="${radius}" height="${height}"
+                              color="${color}" width="${width}" dash_ratio="${dash_ratio}"
+                              segment="${segment + 1}"/>
+        </xacro:if>
+    </xacro:macro>
+
 </robot>
