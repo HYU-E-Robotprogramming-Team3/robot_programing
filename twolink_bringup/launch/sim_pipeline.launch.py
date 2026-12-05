@@ -17,16 +17,16 @@ def generate_launch_description():
             'use_joint_publisher', default_value='true',
             description='Run twolink_gazebo joint_publisher.py to feed joint_states'),
 
-        # 경계 1의 발행 쪽: 카메라와 인식 노드를 대신한다.
+        # /aruco/marker 발행: 카메라와 인식 노드를 대신한다.
         Node(package='twolink_bringup', executable='fake_marker', output='screen'),
 
-        # 경계 1을 받아 경계 2를 발행한다.
+        # /aruco/marker와 robot_state를 받아 des_value를 발행한다.
         Node(package='twolink_kinematics', executable='tracking_node', output='screen'),
 
-        # 경계 2를 받아 경계 3을 발행한다: 로봇과 serial_node를 대신한다.
+        # des_value를 받아 robot_state를 발행한다: 로봇과 serial_node를 대신한다.
         Node(package='twolink_bringup', executable='fake_robot', output='screen'),
 
-        # 경계 3을 받는 시각화 쪽 노드. 매 주기 로그를 남기므로 경고 이상만 보이게 한다.
+        # 제공된 시각화 노드 (robot_state 구독). 매 주기 로그를 남기므로 경고 이상만 보이게 한다.
         Node(package='twolink_gazebo', executable='joint_publisher.py', output='screen',
              arguments=['--ros-args', '--log-level', 'warn'],
              condition=IfCondition(use_joint_publisher)),
