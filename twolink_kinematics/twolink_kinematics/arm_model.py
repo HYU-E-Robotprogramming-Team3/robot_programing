@@ -8,17 +8,36 @@ ROS에 의존하지 않는 순수 계산 모듈이라서 단위 테스트로 바
 - 로봇은 수평면에서만 움직이므로 이 모듈은 카메라 좌표계의 (x, z) 성분만 다룬다.
 """
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
 class ArmGeometry:
-    """로봇과 카메라의 치수. 기본값은 임시값이므로 실측해서 고쳐야 한다."""
+    """로봇과 카메라의 치수.
+
+    카메라 위치는 컬러 센서의 광학 중심이다. D435 몸체의 중앙을 link2 끝의 고정 구멍 3개가 이루는
+    원의 중심(link2 좌표계 x 0.102, y 0)에 두고 광축을 link2의 x축으로 향하게 달았다고 보고 계산한
+    값이다 (컬러 센서는 몸체 중앙에서 앞으로 0.008, 옆으로 0.0325 떨어져 있다). 자로 잰 값은 아니다.
+
+    정렬 기준점은 마커와의 좌우 정렬과 거리를 재는 점이다. 렌즈가 link2의 축에서 옆으로 치우쳐
+    있으므로, 렌즈 대신 link2 끝의 원 중심을 기준으로 삼아 link2의 축이 마커를 향하게 한다.
+    """
 
     link1_length: float = 0.143  # joint1 축에서 joint2 축까지의 거리 [m]
-    camera_x: float = 0.06       # link2 좌표계에서 본 카메라 위치 x [m]
-    camera_y: float = 0.05       # link2 좌표계에서 본 카메라 위치 y [m]
+    camera_x: float = 0.110      # link2 좌표계에서 본 카메라 위치 x [m]
+    camera_y: float = 0.0325     # link2 좌표계에서 본 카메라 위치 y [m]
     camera_yaw: float = 0.0      # link2 x축에서 카메라 광축까지의 각도 [rad]
+    aim_x: float = 0.102         # link2 좌표계에서 본 정렬 기준점 x [m]
+    aim_y: float = 0.0           # link2 좌표계에서 본 정렬 기준점 y [m]
+
+
+def aim_geometry(geometry):
+    """카메라 위치 자리에 정렬 기준점을 넣은 치수.
+
+    이 치수로 camera_pose, base_to_camera를 계산하면 렌즈가 아니라 정렬 기준점에서 본 값이 나온다.
+    마커, 렌즈, 정렬 기준점이 이루는 삼각형에서 기준점과 마커를 잇는 변을 구하는 것과 같다.
+    """
+    return replace(geometry, camera_x=geometry.aim_x, camera_y=geometry.aim_y)
 
 
 def wrap_angle(angle):

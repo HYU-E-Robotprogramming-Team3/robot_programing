@@ -1,4 +1,5 @@
 import os
+from ament_index_python.packages import PackageNotFoundError, get_package_share_directory
 from launch import LaunchDescription
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
@@ -44,12 +45,21 @@ def generate_launch_description():
         condition=IfCondition(use_gazebo)  # Execute only if use_gazebo is true
     )
 
+    # 카메라(D435) 모양은 realsense2_description 패키지의 메시를 쓴다.
+    # 패키지가 없는 PC에서는 로봇 모델이 같은 크기의 상자로 카메라를 그린다.
+    try:
+        d435_mesh = os.path.join(
+            get_package_share_directory('realsense2_description'), 'meshes', 'd435.dae')
+    except PackageNotFoundError:
+        d435_mesh = ''
+
     # Robot description
     robot_description = ParameterValue(Command([
         FindExecutable(name='xacro'), ' ',
         PathJoinSubstitution([
             FindPackageShare('twolink_gazebo'), 'urdf', 'twolinkbot.urdf.xacro'
-        ])
+        ]),
+        ' d435_mesh:=', d435_mesh
     ]), value_type=str)
 
     # Nodes

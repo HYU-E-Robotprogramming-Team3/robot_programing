@@ -5,12 +5,28 @@ sim_robot이 로봇과 serial_node를, sim_marker가 카메라와 인식 노드�
 """
 from launch import LaunchDescription
 from launch.actions import (
-    DeclareLaunchArgument, IncludeLaunchDescription, SetEnvironmentVariable)
+    DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction, SetEnvironmentVariable)
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
-from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
+
+# 추종 노드에 넘길 수 있는 설정값. 인자를 주지 않으면 tracker.py의 기본값을 쓴다.
+TRACKER_ARGUMENTS = ('facing_weight', 'centerline_tolerance', 'distance_tolerance')
+
+
+def launch_tracking_node(context):
+    parameters = {}
+    for name in TRACKER_ARGUMENTS:
+        value = LaunchConfiguration(name).perform(context)
+        if value:
+            parameters[name] = float(value)
+    return [Node(
+        package='twolink_kinematics',
+        executable='tracking_node',
+        parameters=[parameters] if parameters else [],
+        output='screen'
+    )]
 
 
 def generate_launch_description():
@@ -18,10 +34,11 @@ def generate_launch_description():
     domain_id_arg = DeclareLaunchArgument(
         'domain_id', default_value='99',
         description='ROS_DOMAIN_ID used only by the simulation')
-    # 기본값은 tracker.py의 TrackerConfig.facing_weight와 같게 둔다.
-    facing_weight_arg = DeclareLaunchArgument(
-        'facing_weight', default_value='4.0',
-        description='Weight of the marker facing error in the tracker cost')
+    tracker_args = [
+        DeclareLaunchArgument(
+            name, default_value='',
+            description=f'Tracker setting {name} (empty: use the tracker default)')
+        for name in TRACKER_ARGUMENTS]
 
     # 마커 판은 sim_marker가 직접 옮기므로 aruco_display는 실행하지 않는다.
     gazebo_launch = IncludeLaunchDescription(
@@ -44,20 +61,12 @@ def generate_launch_description():
         output='screen'
     )
 
-    tracking_node = Node(
-        package='twolink_kinematics',
-        executable='tracking_node',
-        parameters=[{'facing_weight': ParameterValue(
-            LaunchConfiguration('facing_weight'), value_type=float)}],
-        output='screen'
-    )
-
     return LaunchDescription([
         domain_id_arg,
-        facing_weight_arg,
+        *tracker_args,
         SetEnvironmentVariable('ROS_DOMAIN_ID', LaunchConfiguration('domain_id')),
         gazebo_launch,
         sim_robot_node,
         sim_marker_node,
-        tracking_node
+        OpaqueFunction(function=launch_tracking_node)
     ])

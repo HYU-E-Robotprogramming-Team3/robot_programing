@@ -54,6 +54,32 @@ def camera_ik_all(p, distance, geometry, margin=0.0):
     return solutions, distance, reachable
 
 
+def camera_ik_offset(p, lateral, depth, geometry):
+    """마커 위치 p를 카메라 좌표 (오른쪽으로 lateral, 앞으로 depth)에 두는 두 해(팔꿈치 +, -)를 구한다.
+
+    camera_ik_all과 달리 마커가 광축에서 옆으로 벗어난 자세를 구할 수 있다.
+    v = c + depth * u + lateral * (u를 오른쪽으로 90도 돌린 방향) 을 가상의 link2로 본다.
+    닿지 않으면 빈 목록을 반환한다. 관절각은 (-pi, pi] 범위이다.
+    """
+    L1 = geometry.link1_length
+    rho = float(np.hypot(p[0], p[1]))
+    yaw = geometry.camera_yaw
+    v = (np.array([geometry.camera_x, geometry.camera_y])
+         + depth * np.array([math.cos(yaw), math.sin(yaw)])
+         + lateral * np.array([math.sin(yaw), -math.cos(yaw)]))
+    r2 = float(np.hypot(v[0], v[1]))
+    cos_g = (rho * rho - L1 * L1 - r2 * r2) / (2.0 * L1 * r2)
+    if abs(cos_g) > 1.0:
+        return []
+    g0 = math.acos(cos_g)
+    b = math.atan2(v[1], v[0])
+    solutions = []
+    for g in (g0, -g0):
+        q1 = math.atan2(p[1], p[0]) - math.atan2(r2 * math.sin(g), L1 + r2 * math.cos(g))
+        solutions.append(np.array([wrap_angle(q1), wrap_angle(g - b)]))
+    return solutions
+
+
 def near(q, q_ref):
     """같은 자세를 나타내는 각도 표현 중 q_ref에 가장 가까운 것을 고른다 (2*pi 점프 방지)."""
     return np.array([q_ref[0] + wrap_angle(q[0] - q_ref[0]),

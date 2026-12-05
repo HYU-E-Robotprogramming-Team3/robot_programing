@@ -24,6 +24,10 @@ class TrackingNode(Node):
         config = TrackerConfig(
             desired_distance=self.declare_parameter(
                 'desired_distance', defaults.desired_distance).value,
+            centerline_tolerance=self.declare_parameter(
+                'centerline_tolerance', defaults.centerline_tolerance).value,
+            distance_tolerance=self.declare_parameter(
+                'distance_tolerance', defaults.distance_tolerance).value,
             facing_weight=self.declare_parameter('facing_weight', defaults.facing_weight).value,
             gain=self.declare_parameter('gain', defaults.gain).value,
             max_joint_vel=self.declare_parameter('max_joint_vel', defaults.max_joint_vel).value,

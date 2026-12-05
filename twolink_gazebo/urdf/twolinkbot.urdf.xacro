@@ -4,11 +4,24 @@
 
   <xacro:include filename="macros.xacro"/>
   <xacro:arg name="show_rotation_ranges" default="true"/>
+  <!-- D435 메시 파일의 경로. 비어 있으면 같은 크기의 상자로 그린다. -->
+  <xacro:arg name="d435_mesh" default=""/>
+  <xacro:property name="d435_mesh" value="$(arg d435_mesh)"/>
   <xacro:property name="link1_length" value="0.143"/>
-  <!-- 카메라 위치는 twolink_kinematics의 ArmGeometry 기본값과 같은 값을 쓴다. -->
-  <xacro:property name="camera_x" value="0.06"/>
-  <xacro:property name="camera_y" value="0.05"/>
+  <!-- 카메라 위치(컬러 센서의 광학 중심)는 twolink_kinematics의 ArmGeometry 기본값과 같은 값을 쓴다.
+       이 값이면 D435 몸체의 중앙이 link2 끝의 고정 구멍 3개가 이루는 원의 중심(x 0.102, y 0)에 온다. -->
+  <xacro:property name="camera_x" value="0.110"/>
+  <xacro:property name="camera_y" value="0.0325"/>
   <xacro:property name="camera_radius" value="${sqrt(camera_x ** 2 + camera_y ** 2)}"/>
+  <!-- RealSense D435의 치수 (realsense2_description의 _d435.urdf.xacro와 같은 값) [m] -->
+  <xacro:property name="d435_width" value="0.090"/>
+  <xacro:property name="d435_height" value="0.025"/>
+  <xacro:property name="d435_depth" value="0.02505"/>
+  <!-- 컬러 센서는 몸체 중앙에서 옆으로 0.0325, 앞면에서 안쪽으로 0.0043 떨어져 있다. -->
+  <xacro:property name="d435_color_from_center" value="0.0325"/>
+  <xacro:property name="d435_color_from_front" value="0.0043"/>
+  <!-- 카메라를 링크 2 윗면(두께 0.016)에 올려놓았다고 보고 정한 높이. 표시에만 쓴다. -->
+  <xacro:property name="camera_z" value="${0.016 + d435_height / 2}"/>
   <link name="world">
   </link>
 
@@ -104,7 +117,7 @@
       <xacro:orbit_ring name="joint2_camera_sweep" radius="${camera_radius}" dash_ratio="0.75"
                         height="0.02" color="0.70 0.24 0.95 1"/>
       <visual name="camera_center">
-        <origin xyz="${camera_x} ${camera_y} 0.02"/>
+        <origin xyz="${camera_x} ${camera_y} ${camera_z + d435_height / 2}"/>
         <geometry><sphere radius="0.008"/></geometry>
         <material name="camera_center_color"><color rgba="0.2 1 0.35 1"/></material>
       </visual>
@@ -136,9 +149,41 @@
     </xacro:inertial_box>
   </link>
 
+  <!-- 카메라 (RealSense D435). camera_body의 원점은 컬러 센서의 광학 중심이고, x축이 광축이다.
+       광축은 link2의 x축을 향한다. 표시용이라 충돌 형상과 질량은 두지 않는다. -->
+  <joint name="camera_body_joint" type="fixed">
+    <parent link="link2"/>
+    <child link="camera_body"/>
+    <origin xyz="${camera_x} ${camera_y} ${camera_z}"/>
+  </joint>
+  <link name="camera_body">
+    <visual>
+      <xacro:if value="${d435_mesh != ''}">
+        <origin xyz="${d435_color_from_front} ${-d435_color_from_center} 0" rpy="${pi / 2} 0 ${pi / 2}"/>
+        <geometry><mesh filename="file://${d435_mesh}"/></geometry>
+      </xacro:if>
+      <xacro:unless value="${d435_mesh != ''}">
+        <origin xyz="${d435_color_from_front - d435_depth / 2} ${-d435_color_from_center} 0"/>
+        <geometry><box size="${d435_depth} ${d435_width} ${d435_height}"/></geometry>
+        <material name="camera_body_color"><color rgba="0.75 0.75 0.78 1"/></material>
+      </xacro:unless>
+    </visual>
+  </link>
 
 
 
+
+  <!-- D435 메시에는 법선 정보가 없어서 Gazebo에서 조명을 받지 못하고 어둡게 보인다.
+       그래서 조명과 관계없이 보이도록 스스로 내는 밝기(emissive)를 준다. -->
+  <gazebo reference="camera_body">
+    <visual>
+      <material>
+        <ambient>0.35 0.35 0.37 1</ambient>
+        <diffuse>0.35 0.35 0.37 1</diffuse>
+        <emissive>0.40 0.40 0.42 1</emissive>
+      </material>
+    </visual>
+  </gazebo>
   <gazebo reference="link2">
     <material>Gazebo/DarkGrey</material>
   </gazebo>

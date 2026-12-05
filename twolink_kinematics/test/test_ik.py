@@ -4,7 +4,8 @@ import math
 import numpy as np
 import pytest
 from twolink_kinematics.arm_model import ArmGeometry, base_to_camera
-from twolink_kinematics.ik import camera_ik_all, near, pick_branch, virtual_elbow
+from twolink_kinematics.ik import (
+    camera_ik_all, camera_ik_offset, near, pick_branch, virtual_elbow)
 
 GEOMETRY = ArmGeometry()
 
@@ -19,6 +20,21 @@ def test_solutions_put_marker_on_optical_axis(marker, distance):
         x_cam, z_cam = base_to_camera(q[0], q[1], marker[0], marker[1], GEOMETRY)
         assert x_cam == pytest.approx(0.0, abs=1e-9)
         assert z_cam == pytest.approx(distance)
+
+
+@pytest.mark.parametrize('marker', [(0.45, 0.0), (0.05, 0.30), (-0.10, 0.40)])
+@pytest.mark.parametrize('lateral', [-0.02, 0.0, 0.03])
+def test_offset_solutions_put_marker_at_camera_coordinates(marker, lateral):
+    solutions = camera_ik_offset(np.array(marker), lateral, 0.29, GEOMETRY)
+    assert len(solutions) == 2
+    for q in solutions:
+        x_cam, z_cam = base_to_camera(q[0], q[1], marker[0], marker[1], GEOMETRY)
+        assert x_cam == pytest.approx(lateral, abs=1e-9)
+        assert z_cam == pytest.approx(0.29)
+
+
+def test_offset_solutions_are_empty_when_out_of_reach():
+    assert camera_ik_offset(np.array([0.05, 0.10]), 0.0, 0.30, GEOMETRY) == []
 
 
 def test_branches_match_virtual_elbow_sign():

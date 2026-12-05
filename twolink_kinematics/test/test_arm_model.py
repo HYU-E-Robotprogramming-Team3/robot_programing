@@ -3,7 +3,7 @@ import math
 
 import pytest
 from twolink_kinematics.arm_model import (
-    ArmGeometry, base_to_camera, camera_pose, marker_normal_in_camera, wrap_angle)
+    ArmGeometry, aim_geometry, base_to_camera, camera_pose, marker_normal_in_camera, wrap_angle)
 
 # 카메라가 joint2 축 위에 있고 link2 방향을 바라보는 단순한 치수
 SIMPLE = ArmGeometry(link1_length=0.2, camera_x=0.0, camera_y=0.0, camera_yaw=0.0)
@@ -31,6 +31,19 @@ def test_camera_offset_rotates_with_link2():
     x, y, _ = camera_pose(0.0, math.pi / 2, geometry)
     # link2가 +y를 향하므로 카메라 x 오프셋은 +y로, y 오프셋은 -x로 간다.
     assert (x, y) == pytest.approx((0.2 - 0.05, 0.06))
+
+
+def test_aim_geometry_measures_from_alignment_point():
+    geometry = ArmGeometry(link1_length=0.2, camera_x=0.11, camera_y=0.03, camera_yaw=0.0,
+                           aim_x=0.10, aim_y=0.0)
+    aim = aim_geometry(geometry)
+    assert (aim.camera_x, aim.camera_y) == (0.10, 0.0)
+    assert (aim.link1_length, aim.camera_yaw) == (geometry.link1_length, geometry.camera_yaw)
+    # 렌즈 정면 0.30 m의 점은 정렬 기준점에서 보면 왼쪽으로 0.03, 앞으로 0.31 떨어져 있다.
+    lens_x, lens_y, _ = camera_pose(0.4, 0.7, geometry)
+    heading = 0.4 + 0.7
+    point = (lens_x + 0.30 * math.cos(heading), lens_y + 0.30 * math.sin(heading))
+    assert base_to_camera(0.4, 0.7, point[0], point[1], aim) == pytest.approx((-0.03, 0.31))
 
 
 def test_base_to_camera_axes():

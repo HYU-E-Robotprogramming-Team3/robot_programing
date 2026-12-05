@@ -22,14 +22,15 @@ import rclpy
 from gazebo_msgs.srv import SetEntityState
 from rclpy.node import Node
 from twolink_kinematics.arm_model import (
-    ArmGeometry, base_to_camera, camera_pose, camera_to_base, wrap_angle)
+    ArmGeometry, aim_geometry, base_to_camera, camera_pose, camera_to_base, wrap_angle)
 from twolink_msgs.msg import MarkerObservation, XYpos
 
 WINDOW = 'marker control'
 WINDOW_SIZE = 640                    # 조작 창의 한 변 [px]
+LINK2_BODY_LENGTH = 0.126   # 관절 2에서 링크 2 몸체 끝까지의 길이 (link2.STL 기준) [m]
 PIXELS_PER_METER = 500.0
 ROTATE_STEP = math.radians(3.0)      # 키를 한 번 누를 때 마커가 도는 각도 [rad]
-START_DISTANCE = 0.30                # 처음에 마커를 놓는 카메라 정면 거리 [m]
+START_DISTANCE = 0.30                # 처음에 마커를 놓는 정렬 기준점 정면 거리 [m]
 MARKER_HEIGHT = 0.20                 # base_link 기준 마커 높이 [m]. 카메라 높이와 같게 둔다.
 MARKER_WIDTH = 0.08                  # Gazebo 마커 판의 폭 [m]
 MARKER_LENGTH = 0.06                 # 인식하는 마커 무늬의 한 변 [m]
@@ -78,6 +79,7 @@ class SimMarker(Node):
         self.noise_scale = self.declare_parameter('noise_scale', 1.0).value
         self.robot_base = self.declare_parameter('robot_base', 'twolinkbotO::base_link').value
         self.geometry = ArmGeometry()
+        self.aim = aim_geometry(self.geometry)   # 정렬 기준점(링크 2 끝점)에서 본 값을 계산할 때 쓴다.
 
         self.q = None              # 로봇이 보고한 관절각
         self.marker = None         # 마커의 base 좌표 (x, y)
@@ -100,8 +102,8 @@ class SimMarker(Node):
     def state_callback(self, msg):
         self.q = (msg.qpos1, msg.qpos2)
         if self.marker is None:
-            # 처음에는 카메라 정면에 카메라를 마주 보게 놓는다.
-            self.marker = camera_to_base(self.q[0], self.q[1], 0.0, START_DISTANCE, self.geometry)
+            # 처음에는 정렬 기준점 정면에 카메라를 마주 보게 놓는다.
+            self.marker = camera_to_base(self.q[0], self.q[1], 0.0, START_DISTANCE, self.aim)
             _, _, heading = camera_pose(self.q[0], self.q[1], self.geometry)
             self.normal_angle = wrap_angle(heading + math.pi)
 
@@ -196,6 +198,16 @@ class SimMarker(Node):
             elbow = (self.geometry.link1_length * math.cos(q1),
                      self.geometry.link1_length * math.sin(q1))
             cam_x, cam_y, heading = camera_pose(q1, q2, self.geometry)
+            # 링크 2의 몸체는 관절 2에서 링크 축을 따라 뻗고, 카메라는 그 축에서 옆으로 떨어져 달려 있다.
+            axis = (math.cos(q1 + q2), math.sin(q1 + q2))
+            tip = (elbow[0] + LINK2_BODY_LENGTH * axis[0], elbow[1] + LINK2_BODY_LENGTH * axis[1])
+            mount = (elbow[0] + self.geometry.camera_x * axis[0],
+                     elbow[1] + self.geometry.camera_x * axis[1])
+            # 정렬 기준선 (링크 2 끝점에서 광축 방향으로 뻗은 선)
+            aim_x, aim_y, _ = camera_pose(q1, q2, self.aim)
+            cv2.line(image, to_pixel(aim_x, aim_y),
+                     to_pixel(aim_x + 0.6 * math.cos(heading), aim_y + 0.6 * math.sin(heading)),
+                     (150, 200, 150), 1)
             # 카메라 화각
             for edge in (heading - HALF_FOV, heading + HALF_FOV):
                 cv2.line(image, to_pixel(cam_x, cam_y),
@@ -203,7 +215,8 @@ class SimMarker(Node):
                          (230, 180, 120), 1)
             # 로봇 팔과 카메라
             cv2.line(image, center, to_pixel(*elbow), (60, 60, 60), 5)
-            cv2.line(image, to_pixel(*elbow), to_pixel(cam_x, cam_y), (110, 110, 110), 5)
+            cv2.line(image, to_pixel(*elbow), to_pixel(*tip), (110, 110, 110), 5)
+            cv2.line(image, to_pixel(*mount), to_pixel(cam_x, cam_y), (110, 110, 110), 2)
             cv2.circle(image, center, 6, (0, 0, 0), -1)
             cv2.circle(image, to_pixel(cam_x, cam_y), 6, (200, 120, 0), -1)
 
@@ -220,10 +233,13 @@ class SimMarker(Node):
                                      y + 0.06 * math.sin(self.normal_angle)),
                             color, 2, tipLength=0.3)
         if observation is not None:
-            x_cam, z_cam, tilt, visible = observation
+            _, _, tilt, visible = observation
+            # 거리와 좌우 정렬은 추종 로직과 같이 정렬 기준점에서 잰 값을 보여 준다.
+            x_aim, z_aim = base_to_camera(
+                self.q[0], self.q[1], self.marker[0], self.marker[1], self.aim)
             lines.append('marker: detected' if visible else 'marker: NOT detected')
-            lines.append(f'distance {math.hypot(x_cam, z_cam):.2f} m    '
-                         f'center {math.degrees(math.atan2(x_cam, z_cam)):+.0f} deg    '
+            lines.append(f'from link end: distance {math.hypot(x_aim, z_aim):.2f} m    '
+                         f'center {math.degrees(math.atan2(x_aim, z_aim)):+.0f} deg    '
                          f'facing {math.degrees(tilt):+.0f} deg')
         for i, line in enumerate(lines):
             cv2.putText(image, line, (10, WINDOW_SIZE - 50 + 20 * i),
