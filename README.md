@@ -9,6 +9,7 @@
 - 컴퓨터 노드간 메시지 고정 설정
 
 ```
+
 카메라 ─→ [인식] ─(/aruco/marker)─→ [기구학·제어] ─(des_value)─→ [메인] ─→ 로봇
             │                               ↑                      │
             │ (/aruco/marker)               └─────(robot_state)────┤
