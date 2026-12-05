@@ -87,6 +87,15 @@ def generate_launch_description():
         output='screen'
     )
 
+    # robot_state의 관절각을 Gazebo 컨트롤러와 RViz(joint_states)로 전달한다.
+    # 이 노드는 100 Hz로 INFO 로그를 남기므로 경고 이상만 출력한다.
+    joint_publisher_node = Node(
+        package='twolink_gazebo',
+        executable='joint_publisher.py',
+        ros_arguments=['--log-level', 'warn'],
+        output='screen'
+    )
+
     # Return the LaunchDescription
     return LaunchDescription([
         use_gazebo_arg,
@@ -95,5 +104,6 @@ def generate_launch_description():
         robot_spawn_node,
         load_joint_trajectory_controller,
         rviz_node,
-        marker_display_node
+        marker_display_node,
+        joint_publisher_node
     ])

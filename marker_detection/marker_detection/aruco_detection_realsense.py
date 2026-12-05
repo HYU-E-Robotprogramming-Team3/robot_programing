@@ -32,8 +32,9 @@ class ArucoDetectorNode_Realsense(Node):
 
         # Subscriber
         # 항상 최신 프레임 1장만 처리 (처리가 밀려도 오래된 프레임이 쌓이지 않게)
+        # BEST_EFFORT로 받으면 영상처럼 큰 메시지는 조각이 유실되어 대부분의 프레임을 놓친다.
         latest_only = QoSProfile(depth=1, history=HistoryPolicy.KEEP_LAST,
-                                 reliability=ReliabilityPolicy.BEST_EFFORT)
+                                 reliability=ReliabilityPolicy.RELIABLE)
         self.image_sub = self.create_subscription(
             Image,
             '/camera/camera/color/image_raw',
