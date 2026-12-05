@@ -1,6 +1,7 @@
 import os
 from launch import LaunchDescription
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch.substitutions import Command, FindExecutable, LaunchConfiguration
 from launch.conditions import IfCondition
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription
@@ -36,12 +37,12 @@ def generate_launch_description():
     )
 
     # Robot description
-    robot_description = Command([
+    robot_description = ParameterValue(Command([
         FindExecutable(name='xacro'), ' ',
         PathJoinSubstitution([
             FindPackageShare('twolink_gazebo'), 'urdf', 'twolinkbot.urdf.xacro'
         ])
-    ])
+    ]), value_type=str)
 
     # Nodes
     robot_state_publisher_node = Node(
@@ -74,6 +75,15 @@ def generate_launch_description():
         package='rviz2',
         executable='rviz2',
         name='rviz2',
+        arguments=['-d', PathJoinSubstitution([
+            FindPackageShare('twolink_gazebo'), 'config', 'rviz.rviz'])],
+        output='screen'
+    )
+
+    # /aruco/marker와 robot_state를 받아 RViz에 마커와 카메라 위치를 표시한다.
+    marker_display_node = Node(
+        package='twolink_gazebo',
+        executable='marker_display.py',
         output='screen'
     )
 
@@ -84,5 +94,6 @@ def generate_launch_description():
         robot_state_publisher_node,
         robot_spawn_node,
         load_joint_trajectory_controller,
-        rviz_node
+        rviz_node,
+        marker_display_node
     ])

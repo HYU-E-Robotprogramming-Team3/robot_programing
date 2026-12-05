@@ -35,20 +35,34 @@
   </link>
 
     <!--START OF YOUR CODE-->
-    <joint name="joint1" type="">
-
+    <joint name="joint1" type="continuous">
+      <parent link="base_link"/>
+      <child link="link1"/>
+      <origin xyz="0 0 0.128" rpy="0 0 0"/>
+      <axis xyz="0 0 1"/>
     <!--END OF YOUR CODE-->
   </joint>
 
   <link name="link1">
     <visual>
       <!--START OF YOUR CODE-->
-
+        <origin xyz="0 0 0"/>
+        <geometry>
+          <mesh
+          filename="file://$(find twolink_gazebo)/meshes/link1.STL" />
+        </geometry>
+        <material name="grey">
+            <color rgba="0.5 0.5 0.5 1.0"/>
+        </material>
       <!--END OF YOUR CODE-->
     </visual>
     <collision>
       <!--START OF YOUR CODE-->
-
+        <origin xyz="0 0 0"/>
+        <geometry>
+          <mesh
+          filename="file://$(find twolink_gazebo)/meshes/link1.STL" />
+        </geometry>
       <!--END OF YOUR CODE-->
     </collision>
 
@@ -58,19 +72,34 @@
   </link>
 
     <!--START OF YOUR CODE-->
-    <joint name="joint2" type="">
-
+    <joint name="joint2" type="continuous">
+      <parent link="link1"/>
+      <child link="link2"/>
+      <origin xyz="0.143 0 0.052" rpy="0 0 0"/>
+      <axis xyz="0 0 1"/>
+    </joint>
     <!--END OF YOUR CODE-->
 
   <link name="link2">
     <visual>
       <!--START OF YOUR CODE-->
-
+        <origin xyz="0 0 0"/>
+        <geometry>
+          <mesh
+          filename="file://$(find twolink_gazebo)/meshes/link2.STL" />
+        </geometry>
+        <material name="grey">
+            <color rgba="0.5 0.5 0.5 1.0"/>
+        </material>
       <!--END OF YOUR CODE-->
     </visual>
     <collision>
       <!--START OF YOUR CODE-->
-
+        <origin xyz="0 0 0"/>
+        <geometry>
+          <mesh
+          filename="file://$(find twolink_gazebo)/meshes/link2.STL" />
+        </geometry>
       <!--END OF YOUR CODE-->
     </collision>
 

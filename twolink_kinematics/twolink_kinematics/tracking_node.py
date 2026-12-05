@@ -4,7 +4,7 @@
 구독: /aruco/marker (MarkerObservation), robot_state (XYpos)
 발행: des_value (CMD)
 
-계산 규칙은 tracker.py에 있고, 이 파일은 토픽 연결과 안전 처리만 맡는다.
+계산은 tracker.py의 Tracker가 맡고, 이 파일은 토픽 연결과 로그만 맡는다.
 """
 import math
 import time
@@ -13,22 +13,24 @@ import rclpy
 from rclpy.node import Node
 from twolink_msgs.msg import CMD, MarkerObservation, XYpos
 
-from twolink_kinematics.tracker import compute_joint_target
+from twolink_kinematics.tracker import Tracker, TrackerConfig
 
 
 class TrackingNode(Node):
     def __init__(self):
         super().__init__('tracking_node')
-        self.rate = self.declare_parameter('rate', 10.0).value                    # 명령 발행 주기 [Hz]
-        self.marker_timeout = self.declare_parameter('marker_timeout', 0.5).value  # 마커 정보 유효 시간 [s]
-        self.gain = self.declare_parameter('gain', 0.5).value
-        self.max_step = self.declare_parameter('max_step', 0.2).value              # [rad]
-
-        self.q = None             # 최근 관절각 (q1, q2)
-        self.target = None        # 최근에 보낸 관절 목표 (q1des, q2des)
-        self.marker = None        # 최근 마커 관측값
-        self.marker_time = None   # 마커 관측값을 받은 시각 (이 PC의 시계)
-        self.tracking = None      # 추종 중인지 여부 (상태가 바뀔 때만 로그를 남기려고 보관)
+        self.rate = self.declare_parameter('rate', 20.0).value   # 명령 발행 주기 [Hz]
+        defaults = TrackerConfig()
+        config = TrackerConfig(
+            desired_distance=self.declare_parameter(
+                'desired_distance', defaults.desired_distance).value,
+            facing_weight=self.declare_parameter('facing_weight', defaults.facing_weight).value,
+            gain=self.declare_parameter('gain', defaults.gain).value,
+            max_joint_vel=self.declare_parameter('max_joint_vel', defaults.max_joint_vel).value,
+            max_lead=self.declare_parameter('max_lead', defaults.max_lead).value,
+            marker_timeout=self.declare_parameter('marker_timeout', defaults.marker_timeout).value)
+        self.tracker = Tracker(config=config)
+        self.last_log = 0.0
 
         self.create_subscription(MarkerObservation, '/aruco/marker', self.marker_callback, 10)
         self.create_subscription(XYpos, 'robot_state', self.state_callback, 10)
@@ -36,55 +38,54 @@ class TrackingNode(Node):
         self.create_timer(1.0 / self.rate, self.control_step)
         self.get_logger().info(
             f'Tracking node started: rate={self.rate:.1f} Hz, '
-            f'marker_timeout={self.marker_timeout:.2f} s')
+            f'desired_distance={config.desired_distance:.2f} m')
 
     def state_callback(self, msg):
-        if not (math.isfinite(msg.qpos1) and math.isfinite(msg.qpos2)):
-            return
-        self.q = (msg.qpos1, msg.qpos2)
-        if self.target is None:
-            # 첫 상태를 받으면 현재 자세를 목표로 삼아 로봇이 튀지 않게 한다.
-            self.target = self.q
-            self.get_logger().info(
-                f'First robot state received: q1={msg.qpos1:.3f}, q2={msg.qpos2:.3f}')
+        self.tracker.update_state(msg.qpos1, msg.qpos2, msg.qvel1, msg.qvel2, time.monotonic())
 
     def marker_callback(self, msg):
-        self.marker = msg
+        if not msg.detected:
+            return  # 마커를 못 찾은 프레임은 반영하지 않는다. 계속 못 찾으면 시간 초과로 정지한다.
+        position, orientation = msg.pose.position, msg.pose.orientation
         # PC 사이의 시계가 맞지 않아도 되도록 받은 시각을 기준으로 삼는다.
-        self.marker_time = time.monotonic()
-
-    def marker_usable(self):
-        """마커 관측값이 최근 것이고, 마커를 찾은 상태인지 확인한다."""
-        if self.marker is None or not self.marker.detected:
-            return False
-        if time.monotonic() - self.marker_time > self.marker_timeout:
-            return False
-        position = self.marker.pose.position
-        return math.isfinite(position.x) and math.isfinite(position.z) and position.z > 0.0
+        self.tracker.update_marker(
+            position.x, position.z,
+            (orientation.x, orientation.y, orientation.z, orientation.w), time.monotonic())
 
     def control_step(self):
-        if self.q is None:
-            return  # 로봇 상태를 받기 전에는 명령을 보내지 않는다.
+        tracker = self.tracker
+        was_tracking = tracker.tracking
+        now = time.monotonic()
+        q_cmd = tracker.step(now, 1.0 / self.rate)
 
-        usable = self.marker_usable()
-        if usable != self.tracking:
-            self.tracking = usable
-            self.get_logger().info(
-                'Marker visible: tracking' if usable else 'Marker not available: holding pose')
+        if tracker.tracking and not was_tracking:
+            self.get_logger().info('Marker found: tracking')
+        elif was_tracking and not tracker.tracking:
+            self.get_logger().warning(
+                f'Marker lost: stopping at q=({q_cmd[0]:+.3f}, {q_cmd[1]:+.3f})')
 
-        if usable:
-            position = self.marker.pose.position
-            self.target = compute_joint_target(
-                self.target[0], self.q[1], position.x, position.z,
-                gain=self.gain, max_step=self.max_step)
-        # 마커를 쓸 수 없으면 마지막 목표를 그대로 다시 보내서 자세를 유지한다.
+        if q_cmd is None:
+            if now - self.last_log >= 2.0:
+                self.last_log = now
+                self.get_logger().info(
+                    'Waiting for robot_state' if tracker.q is None else 'Waiting for marker')
+            return
 
         cmd = CMD()
         cmd.xdes = 0.0
         cmd.ydes = 0.0
-        cmd.q1des = float(self.target[0])
-        cmd.q2des = float(self.target[1])
+        cmd.q1des = float(q_cmd[0])
+        cmd.q2des = float(q_cmd[1])
         self.cmd_pub.publish(cmd)
+
+        if tracker.tracking and now - self.last_log >= 1.0:
+            self.last_log = now
+            psi = '' if tracker.psi is None else f', facing={math.degrees(tracker.psi):+.0f} deg'
+            self.get_logger().info(
+                f'marker=({tracker.p_marker[0]:+.3f}, {tracker.p_marker[1]:+.3f}) m, '
+                f'distance={tracker.distance:.2f} m{psi}, '
+                f'goal=({tracker.q_goal[0]:+.3f}, {tracker.q_goal[1]:+.3f}), '
+                f'cmd=({q_cmd[0]:+.3f}, {q_cmd[1]:+.3f})')
 
 
 def main(args=None):

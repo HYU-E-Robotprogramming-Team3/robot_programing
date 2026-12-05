@@ -42,6 +42,15 @@ def camera_pose(q1, q2, geometry):
     return x, y, wrap_angle(link2_angle + geometry.camera_yaw)
 
 
+def camera_to_base(q1, q2, x_cam, z_cam, geometry):
+    """카메라 좌표계의 수평면 점 (x_cam, z_cam)을 base 좌표계 (x, y)로 옮긴다."""
+    cam_x, cam_y, heading = camera_pose(q1, q2, geometry)
+    # 광축 방향은 (cos, sin), 영상 오른쪽 방향은 (sin, -cos)이다.
+    x = cam_x + z_cam * math.cos(heading) + x_cam * math.sin(heading)
+    y = cam_y + z_cam * math.sin(heading) - x_cam * math.cos(heading)
+    return x, y
+
+
 def base_to_camera(q1, q2, x, y, geometry):
     """base 좌표계의 점 (x, y)를 카메라 좌표계의 수평면 점 (x_cam, z_cam)으로 옮긴다."""
     cam_x, cam_y, heading = camera_pose(q1, q2, geometry)
