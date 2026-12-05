@@ -9,7 +9,6 @@
 - 컴퓨터 노드간 메시지 고정 설정
 
 ```
-
 카메라 ─→ [인식] ─(/aruco/marker)─→ [기구학·제어] ─(des_value)─→ [메인] ─→ 로봇
             │                               ↑                      │
             │ (/aruco/marker)               └─────(robot_state)────┤
@@ -32,9 +31,6 @@
 | `/aruco/marker` | `twolink_msgs/MarkerObservation` | 인식 | 기구학·제어, 시각화 |
 | `des_value` | `twolink_msgs/CMD` | 기구학·제어 | 메인 |
 | `robot_state` | `twolink_msgs/XYpos` | 메인 | 기구학·제어, 시각화 |
-| `scan_active` | `std_msgs/Bool` (마지막 값 유지) | 기구학·제어 (`scan_node`) | 기구학·제어 (`tracking_node`) |
-
-- `scan_node`: 시작할 때 관절2를 펴고 관절1을 한 바퀴 돌린 뒤 처음 팔 모양으로 복귀 (3DGS 맵용). 도는 동안 `des_value`를 직접 보내고 `scan_active=true`로 `tracking_node`를 멈춤
 
 - 시각화 노드의 입력: 인식 노드의 `/aruco/marker`, 메인 노드의 `robot_state`
 - 카메라 영상은 카메라를 연결한 PC 안에서만 사용, 다른 PC로 전송하지 않음

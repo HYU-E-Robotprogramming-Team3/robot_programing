@@ -21,7 +21,6 @@ setup(
     entry_points={
         'console_scripts': [
             'tracking_node = twolink_kinematics.tracking_node:main',
-            'scan_node = twolink_kinematics.scan_node:main',
         ],
     },
 )

@@ -19,6 +19,7 @@ install(DIRECTORY
     urdf
     config
     meshes
+    models
     scripts
     twolink_gazebo
     worlds

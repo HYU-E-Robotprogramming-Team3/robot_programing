@@ -4,21 +4,12 @@
       <ros><namespace>/aruco_visualization</namespace></ros>
       <update_rate>10</update_rate>
     </plugin>
-    <model name='detected_aruco'>
-      <static>true</static>
+    <!-- 인식한 ArUco 마커(ID 0 텍스처). aruco_display.py가 옮기며, 평소에는 z=-2에 숨겨 둔다. -->
+    <include>
+      <uri>model://aruco_marker_0</uri>
+      <name>detected_aruco</name>
       <pose>0 0 -2 0 0 0</pose>
-      <link name='display'>
-        <visual name='marker'>
-          <cast_shadows>false</cast_shadows>
-          <geometry><box><size>0.004 0.06 0.06</size></box></geometry>
-          <material>
-            <ambient>0.05 0.3 1 1</ambient>
-            <diffuse>0.05 0.3 1 1</diffuse>
-            <emissive>0.05 0.15 0.5 1</emissive>
-          </material>
-        </visual>
-      </link>
-    </model>
+    </include>
     <light name='sun' type='directional'>
       <cast_shadows>1</cast_shadows>
       <pose>0 0 10 0 -0 0</pose>

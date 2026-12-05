@@ -18,8 +18,6 @@ def generate_launch_description():
     )
     
     use_gazebo = LaunchConfiguration('use_gazebo')
-    show_rotation_ranges = LaunchConfiguration('show_rotation_ranges')
-    robot_name = 'twolinkbotO'
 
     # Gazebo world configuration
     world_file_name = 'table_world.world'
@@ -43,8 +41,7 @@ def generate_launch_description():
         FindExecutable(name='xacro'), ' ',
         PathJoinSubstitution([
             FindPackageShare('twolink_gazebo'), 'urdf', 'twolinkbot.urdf.xacro'
-        ]),
-        ' show_rotation_ranges:=', show_rotation_ranges,
+        ])
     ]), value_type=str)
 
     # Nodes
@@ -59,7 +56,7 @@ def generate_launch_description():
         package='gazebo_ros', 
         executable='spawn_entity.py',
         arguments=['-topic', 'robot_description',
-                   '-entity', robot_name,
+                   '-entity', 'twolinkbotO',
                     '-x', '0.4',
                     '-y', '0.05',
                     '-z', '1.015'],
@@ -67,11 +64,12 @@ def generate_launch_description():
         condition=IfCondition(use_gazebo)  # Execute only if use_gazebo is true
     )
 
-    aruco_display = Node(
+    # 인식한 마커의 위치로 Gazebo의 ArUco 텍스처 판을 옮긴다.
+    aruco_display_node = Node(
         package='twolink_gazebo',
         executable='aruco_display.py',
-        parameters=[{'robot_base': f'{robot_name}::base_link'}],
-        condition=IfCondition(use_gazebo),
+        parameters=[{'robot_base': 'twolinkbotO::base_link'}],
+        condition=IfCondition(use_gazebo)
     )
 
     load_joint_trajectory_controller = ExecuteProcess(
@@ -97,18 +95,24 @@ def generate_launch_description():
         output='screen'
     )
 
+    # robot_state의 관절각을 Gazebo 컨트롤러와 RViz(joint_states)로 전달한다.
+    # 이 노드는 100 Hz로 INFO 로그를 남기므로 경고 이상만 출력한다.
+    joint_publisher_node = Node(
+        package='twolink_gazebo',
+        executable='joint_publisher.py',
+        ros_arguments=['--log-level', 'warn'],
+        output='screen'
+    )
+
     # Return the LaunchDescription
     return LaunchDescription([
         use_gazebo_arg,
-        DeclareLaunchArgument(
-            'show_rotation_ranges', default_value='false', choices=['true', 'false'],
-            description='Display the robot rotation range guides'
-        ),
         gazebo_launch,
         robot_state_publisher_node,
         robot_spawn_node,
-        aruco_display,
+        aruco_display_node,
         load_joint_trajectory_controller,
         rviz_node,
-        marker_display_node
+        marker_display_node,
+        joint_publisher_node
     ])

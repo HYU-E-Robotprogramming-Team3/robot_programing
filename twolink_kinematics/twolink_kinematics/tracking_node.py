@@ -11,8 +11,6 @@ import time
 
 import rclpy
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile
-from std_msgs.msg import Bool
 from twolink_msgs.msg import CMD, MarkerObservation, XYpos
 
 from twolink_kinematics.tracker import Tracker, TrackerConfig
@@ -36,21 +34,11 @@ class TrackingNode(Node):
 
         self.create_subscription(MarkerObservation, '/aruco/marker', self.marker_callback, 10)
         self.create_subscription(XYpos, 'robot_state', self.state_callback, 10)
-        # scan_node가 한 바퀴 스캔하는 동안(true)은 명령을 보내지 않는다.
-        self.scanning = False
-        latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
-        self.create_subscription(Bool, 'scan_active', self.scan_callback, latched)
         self.cmd_pub = self.create_publisher(CMD, 'des_value', 10)
         self.create_timer(1.0 / self.rate, self.control_step)
         self.get_logger().info(
             f'Tracking node started: rate={self.rate:.1f} Hz, '
             f'desired_distance={config.desired_distance:.2f} m')
-
-    def scan_callback(self, msg):
-        if msg.data != self.scanning:
-            self.scanning = msg.data
-            self.get_logger().info('Scan running: tracking paused' if msg.data
-                                   else 'Scan finished: tracking enabled')
 
     def state_callback(self, msg):
         self.tracker.update_state(msg.qpos1, msg.qpos2, msg.qvel1, msg.qvel2, time.monotonic())
@@ -66,10 +54,6 @@ class TrackingNode(Node):
 
     def control_step(self):
         tracker = self.tracker
-        if self.scanning:
-            # 스캔이 끝나면 지금 자세에서 새로 시작하도록 추종 상태를 내려 둔다.
-            tracker.tracking = False
-            return
         was_tracking = tracker.tracking
         now = time.monotonic()
         q_cmd = tracker.step(now, 1.0 / self.rate)

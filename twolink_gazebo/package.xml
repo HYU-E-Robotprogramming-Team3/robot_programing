@@ -24,11 +24,15 @@
   <exec_depend>visualization_msgs</exec_depend>
   <exec_depend>twolink_msgs</exec_depend>
   <exec_depend>twolink_kinematics</exec_depend>
+  <exec_depend>marker_detection</exec_depend>
+  <exec_depend>twolink_control</exec_depend>
+  <exec_depend>realsense2_camera</exec_depend>
   <exec_depend>rosidl_default_runtime</exec_depend>
 
   <member_of_group>rosidl_interface_packages</member_of_group>
 
   <export>
     <build_type>ament_cmake</build_type>
+    <gazebo_ros gazebo_model_path="${prefix}/models"/>
   </export>
 </package>
