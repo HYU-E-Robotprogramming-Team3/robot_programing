@@ -13,11 +13,11 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class ArmGeometry:
-    """로봇과 카메라의 치수. 기본값은 임시값이므로 실측해서 고쳐야 한다."""
+    """로봇과 카메라의 치수. object_gs_ubuntu(3DGS)도 이 값을 그대로 읽는다."""
 
     link1_length: float = 0.143  # joint1 축에서 joint2 축까지의 거리 [m]
-    camera_x: float = 0.06       # link2 좌표계에서 본 카메라 위치 x [m]
-    camera_y: float = 0.05       # link2 좌표계에서 본 카메라 위치 y [m]
+    camera_x: float = 0.10       # link2 좌표계에서 본 카메라 위치 x [m] (실측 약 100 mm)
+    camera_y: float = 0.0        # link2 좌표계에서 본 카메라 위치 y [m]
     camera_yaw: float = 0.0      # link2 x축에서 카메라 광축까지의 각도 [rad]
 
 

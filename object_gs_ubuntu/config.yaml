@@ -31,11 +31,18 @@ synthetic:         # --source synthetic (no hardware)
 # Phase 1: fixed camera -> identity. Phase 2 (robot): replaced by FK(q) @ T_ee_cam.
 T_world_cam: null
 
-# Phase 2 (eye-in-hand). Leave reader empty for the fixed-camera setup.
+# Phase 2 (eye-in-hand): camera on the twolink arm. Used only with --source ros
+# (run_ros.sh); realsense/synthetic sources and --fixed-camera ignore this block.
 robot:
-  reader: ""                 # e.g. "my_robot:MyArmReader" (implements camera_pose.RobotStateReader)
-  reader_args: {}
-  T_ee_cam_json: calib_data/T_ee_cam.json   # written by tools/handeye.py solve
+  reader: "ros_robot:RosArmReader"   # joint angles from robot_state (twolink_msgs/XYpos)
+  reader_args:
+    topic: robot_state
+    stationary_vel: 0.05     # [rad/s] add keyframes only while both joints are slower than this
+  # "arm_model": camera mount = camera_x/camera_y/camera_yaw in
+  # twolink_kinematics/twolink_kinematics/arm_model.py (shared with the robot controller).
+  # Or a JSON path written by tools/handeye.py solve.
+  T_ee_cam_json: arm_model
+  anchor_first: true         # world frame = first camera pose (keeps the viewer upright)
 
 # ---------------------------------------------------------------- marker
 aruco:

@@ -32,12 +32,23 @@ class RobotStateReader:
 
 
 class RobotCameraPose:
-    def __init__(self, reader: RobotStateReader, T_ee_cam):
+    """T_world_cam = T_world_base @ FK(q(t)) @ T_ee_cam.
+
+    anchor_first=True puts the world frame at the first camera pose (like the fixed-camera
+    mode), so the viewer keeps its "y down, z forward" convention; robot motion is then
+    expressed relative to where the camera started."""
+
+    def __init__(self, reader: RobotStateReader, T_ee_cam, anchor_first=True):
         self.reader = reader
         self.T_ee_cam = np.asarray(T_ee_cam, np.float64)
+        self.anchor_first = anchor_first
+        self.T_world_base = None if anchor_first else np.eye(4)
 
     def get(self, timestamp):
-        return self.reader.get_T_base_ee(timestamp) @ self.T_ee_cam
+        T_base_cam = self.reader.get_T_base_ee(timestamp) @ self.T_ee_cam
+        if self.T_world_base is None:
+            self.T_world_base = np.linalg.inv(T_base_cam)
+        return self.T_world_base @ T_base_cam
 
     def is_stationary(self, timestamp):
         return self.reader.is_stationary(timestamp)

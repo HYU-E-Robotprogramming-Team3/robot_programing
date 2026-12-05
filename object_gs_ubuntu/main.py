@@ -68,10 +68,15 @@ def make_camera_pose(cfg):
 
     mod, cls = rc["reader"].split(":")
     reader = getattr(importlib.import_module(mod), cls)(**rc.get("reader_args", {}))
-    with open(rc["T_ee_cam_json"]) as f:
-        T_ee_cam = np.array(json.load(f)["T_ee_cam"])
-    print(f"[camera] robot pose from {rc['reader']}")
-    return RobotCameraPose(reader, T_ee_cam)
+    if rc.get("T_ee_cam_json") == "arm_model":  # camera mount from twolink_kinematics ArmGeometry
+        from ros_robot import arm_T_ee_cam
+
+        T_ee_cam = arm_T_ee_cam(reader.geometry)
+    else:
+        with open(rc["T_ee_cam_json"]) as f:
+            T_ee_cam = np.array(json.load(f)["T_ee_cam"])
+    print(f"[camera] robot pose from {rc['reader']} (camera moves with the arm)")
+    return RobotCameraPose(reader, T_ee_cam, anchor_first=rc.get("anchor_first", True))
 
 
 def skin_mask(bgr):
@@ -267,6 +272,8 @@ def main():
     ap.add_argument("--source", choices=["ros", "realsense", "synthetic"], default="ros",
                     help="ros: subscribe to realsense2_camera topics (camera shared with the robot), "
                          "realsense: open the camera directly, synthetic: no hardware")
+    ap.add_argument("--fixed-camera", action="store_true",
+                    help="ignore robot_state and treat the camera as fixed (ros source only)")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--duration", type=float, default=0, help="stop after N seconds (0 = run until q)")
     ap.add_argument("--out", default="output")
@@ -302,6 +309,8 @@ def main():
     print(f"[source] {args.source} {src.W}x{src.H} fx={src.K[0, 0]:.1f}")
 
     tracker = MarkerTracker(cfg["aruco"], src.K, src.dist)
+    if args.source != "ros" or args.fixed_camera:  # no robot_state without ROS
+        cfg["robot"] = {}
     cam_pose = make_camera_pose(cfg)
     mapper = MapperProcess(src.K, src.W, src.H, cfg["mapping"])  # optimization in its own process
     view_r = Renderer(src.K, src.W, src.H)  # full-resolution renderer for display/eval

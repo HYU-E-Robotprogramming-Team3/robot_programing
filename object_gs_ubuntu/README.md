@@ -60,7 +60,10 @@ cd ~/Desktop/robot_programing-main/object_gs_ubuntu && ./run_ros.sh             
 ```
 
 - 받는 토픽: `config.yaml`의 `ros` 항목 (컬러, 정렬된 깊이, `camera_info`)
-- 카메라가 로봇에 달려 움직이면 3DGS 배경이 흐트러집니다. 고정 카메라 전제는 그대로입니다 (6장 참고)
+- 카메라가 로봇팔에 달린 경우: `robot_state`의 관절각으로 매 프레임 카메라 위치를 계산해서 3DGS 시점이 팔을 따라 움직입니다
+  - 카메라 장착 위치는 `twolink_kinematics/twolink_kinematics/arm_model.py`의 `camera_x`, `camera_y`, `camera_yaw` (로봇 제어와 같은 값)
+  - 팔이 멈춰 있을 때만 새 키프레임을 추가 (움직이는 중에는 영상과 관절각 시각이 어긋나 맵이 번짐)
+  - 월드 좌표계 = 시작할 때의 카메라 위치. 로봇 없이 고정 카메라로 쓰려면 `./run_ros.sh --fixed-camera`
 
 - 실행 권한 오류가 나면 `chmod +x *.sh` 또는 `bash run_realsense.sh`
 - 추가 인자는 `main.py`로 전달됩니다: `./run_synthetic.sh --headless --duration 60` (창 없이 60초 자체 테스트 + 품질 측정)
