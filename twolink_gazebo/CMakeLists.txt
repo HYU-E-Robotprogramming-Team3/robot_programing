@@ -30,6 +30,8 @@ install(PROGRAMS
   scripts/dummy_data_publisher.py
   scripts/joint_publisher.py
   scripts/marker_display.py
+  scripts/sim_marker.py
+  scripts/sim_robot.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

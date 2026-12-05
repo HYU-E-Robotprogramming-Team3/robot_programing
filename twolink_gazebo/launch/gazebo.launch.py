@@ -2,7 +2,7 @@ import os
 from launch import LaunchDescription
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
-from launch.substitutions import Command, FindExecutable, LaunchConfiguration
+from launch.substitutions import Command, FindExecutable, LaunchConfiguration, PythonExpression
 from launch.conditions import IfCondition
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription
 from launch_ros.substitutions import FindPackageShare
@@ -18,6 +18,14 @@ def generate_launch_description():
     )
     
     use_gazebo = LaunchConfiguration('use_gazebo')
+
+    # 시뮬레이션(sim.launch.py)에서는 마커 판을 sim_marker가 옮기므로 false로 둔다.
+    use_aruco_display_arg = DeclareLaunchArgument(
+        'use_aruco_display',
+        default_value='true',
+        description='Move the Gazebo ArUco plate to the detected marker position'
+    )
+    use_aruco_display = LaunchConfiguration('use_aruco_display')
 
     # Gazebo world configuration
     world_file_name = 'table_world.world'
@@ -69,7 +77,9 @@ def generate_launch_description():
         package='twolink_gazebo',
         executable='aruco_display.py',
         parameters=[{'robot_base': 'twolinkbotO::base_link'}],
-        condition=IfCondition(use_gazebo)
+        condition=IfCondition(PythonExpression([
+            "'", use_gazebo, "'.lower() in ('true', '1') and '",
+            use_aruco_display, "'.lower() in ('true', '1')"]))
     )
 
     load_joint_trajectory_controller = ExecuteProcess(
@@ -107,6 +117,7 @@ def generate_launch_description():
     # Return the LaunchDescription
     return LaunchDescription([
         use_gazebo_arg,
+        use_aruco_display_arg,
         gazebo_launch,
         robot_state_publisher_node,
         robot_spawn_node,
