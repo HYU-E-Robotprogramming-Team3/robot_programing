@@ -28,7 +28,13 @@ class TrackingNode(Node):
             gain=self.declare_parameter('gain', defaults.gain).value,
             max_joint_vel=self.declare_parameter('max_joint_vel', defaults.max_joint_vel).value,
             max_lead=self.declare_parameter('max_lead', defaults.max_lead).value,
-            marker_timeout=self.declare_parameter('marker_timeout', defaults.marker_timeout).value)
+            marker_timeout=self.declare_parameter('marker_timeout', defaults.marker_timeout).value,
+            state_latency=self.declare_parameter('state_latency', defaults.state_latency).value,
+            max_extrapolation=self.declare_parameter(
+                'max_extrapolation', defaults.max_extrapolation).value)
+        # Use the image capture time to look up the joint angles (False: latest robot_state).
+        self.use_stamp = self.declare_parameter('use_stamp', True).value
+        self.stamp_fallbacks = 0
         self.tracker = Tracker(config=config)
         self.last_log = 0.0
 
@@ -38,19 +44,36 @@ class TrackingNode(Node):
         self.create_timer(1.0 / self.rate, self.control_step)
         self.get_logger().info(
             f'Tracking node started: rate={self.rate:.1f} Hz, '
-            f'desired_distance={config.desired_distance:.2f} m')
+            f'desired_distance={config.desired_distance:.2f} m, use_stamp={self.use_stamp}, '
+            f'state_latency={config.state_latency * 1000:.0f} ms')
+
+    def ros_now(self):
+        return self.get_clock().now().nanoseconds * 1e-9
 
     def state_callback(self, msg):
-        self.tracker.update_state(msg.qpos1, msg.qpos2, msg.qvel1, msg.qvel2, time.monotonic())
+        self.tracker.update_state(msg.qpos1, msg.qpos2, msg.qvel1, msg.qvel2, time.monotonic(),
+                                  stamp=self.ros_now())
 
     def marker_callback(self, msg):
         if not msg.detected:
             return  # 마커를 못 찾은 프레임은 반영하지 않는다. 계속 못 찾으면 시간 초과로 정지한다.
         position, orientation = msg.pose.position, msg.pose.orientation
-        # PC 사이의 시계가 맞지 않아도 되도록 받은 시각을 기준으로 삼는다.
+        stamp = None
+        if self.use_stamp:
+            stamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+            # Missing stamp or a different clock (more than 0.5 s off): use the latest q instead.
+            if stamp == 0.0 or abs(self.ros_now() - stamp) > 0.5:
+                stamp = None
+                self.stamp_fallbacks += 1
+                if self.stamp_fallbacks in (1, 100) or self.stamp_fallbacks % 1000 == 0:
+                    self.get_logger().warning(
+                        f'Marker stamp unusable ({self.stamp_fallbacks} times): '
+                        'using the latest joint angles')
+        # Timeouts use the receive time (time.monotonic) so they do not depend on the clocks.
         self.tracker.update_marker(
             position.x, position.z,
-            (orientation.x, orientation.y, orientation.z, orientation.w), time.monotonic())
+            (orientation.x, orientation.y, orientation.z, orientation.w), time.monotonic(),
+            stamp=stamp)
 
     def control_step(self):
         tracker = self.tracker

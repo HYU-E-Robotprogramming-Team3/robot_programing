@@ -9,6 +9,7 @@ ROS에 의존하지 않는 순수 계산 모듈이다. 시각은 모두 호출�
 4. 속도 제한을 두고 목표 관절각 쪽으로 명령을 옮긴다.
 """
 import math
+from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
@@ -41,6 +42,10 @@ class TrackerConfig:
     max_lead: float = 0.8            # 명령이 실제 관절각보다 앞설 수 있는 최대값 [rad]
     marker_timeout: float = 0.5      # 마커를 이 시간 동안 못 보면 정지 [s]
     state_timeout: float = 0.5       # 로봇 상태가 이 시간 동안 없으면 명령 중단 [s]
+    # Joint angles at the image capture time (MarkerObservation header.stamp).
+    state_latency: float = 0.03      # robot_state arrives this long after it was measured [s]
+    max_extrapolation: float = 0.15  # how far past the newest joint sample to extrapolate [s]
+    history_length: float = 2.0      # joint history kept for the stamp lookup [s]
 
 
 class Tracker:
@@ -54,6 +59,7 @@ class Tracker:
         self.q_raw_prev = None    # 로봇이 보고한 직전 관절각
         self.qvel = np.zeros(2)
         self.q_time = None
+        self.q_hist = deque()     # (measurement time on the stamp clock, continuous q, qvel)
 
         self.p_marker = None      # 필터를 거친 마커의 base 좌표
         self.marker_range = None  # 필터를 거친 카메라와 마커 사이 거리 [m]
@@ -69,8 +75,12 @@ class Tracker:
         self.q_cmd = None         # 로봇에 보내는 관절 명령
 
     # ---------------- 입력 ----------------
-    def update_state(self, q1, q2, qvel1, qvel2, now):
-        """로봇이 보고한 관절각과 각속도를 반영한다."""
+    def update_state(self, q1, q2, qvel1, qvel2, now, stamp=None):
+        """로봇이 보고한 관절각과 각속도를 반영한다.
+
+        stamp: receive time on the same clock as the marker stamps (ROS time) [s].
+        When given, the sample is stored so update_marker can look up q at the image time.
+        """
         q_raw = np.array([q1, q2], dtype=float)
         if not np.all(np.isfinite(q_raw)):
             return
@@ -84,14 +94,42 @@ class Tracker:
         qvel = np.array([qvel1, qvel2], dtype=float)
         self.qvel = qvel if np.all(np.isfinite(qvel)) else np.zeros(2)
         self.q_time = now
+        if stamp is not None:
+            t = stamp - self.config.state_latency          # estimated measurement time
+            if self.q_hist and t <= self.q_hist[-1][0]:
+                self.q_hist.clear()                         # clock jumped back: start over
+            self.q_hist.append((t, self.q.copy(), self.qvel.copy()))
+            while self.q_hist[0][0] < t - self.config.history_length:
+                self.q_hist.popleft()
 
-    def update_marker(self, x_cam, z_cam, quaternion, now):
-        """마커를 찾은 프레임의 관측값(카메라 좌표계)을 반영한다."""
+    def q_at(self, t):
+        """Joint angles at time t (stamp clock).
+
+        Between samples: linear interpolation of the continuous angles.
+        After the newest sample: extrapolate with its velocity, at most max_extrapolation.
+        No usable history (t is None, too few samples, t older than the history): latest q.
+        """
+        if t is None or len(self.q_hist) < 2 or t < self.q_hist[0][0]:
+            return self.q
+        t_new, q_new, v_new = self.q_hist[-1]
+        if t >= t_new:
+            return q_new + v_new * min(t - t_new, self.config.max_extrapolation)
+        ts = np.array([h[0] for h in self.q_hist])
+        qs = np.array([h[1] for h in self.q_hist])
+        return np.array([np.interp(t, ts, qs[:, 0]), np.interp(t, ts, qs[:, 1])])
+
+    def update_marker(self, x_cam, z_cam, quaternion, now, stamp=None):
+        """마커를 찾은 프레임의 관측값(카메라 좌표계)을 반영한다.
+
+        stamp: image capture time (ROS time) [s]. When given, the camera pose comes from the
+        joint angles at that moment (q_at) instead of the latest robot_state.
+        """
         if self.q is None or not (math.isfinite(x_cam) and math.isfinite(z_cam)) or z_cam <= 0.0:
             return
-        cam_x, cam_y, heading = camera_pose(self.q[0], self.q[1], self.geometry)
+        q_img = self.q_at(stamp)
+        cam_x, cam_y, heading = camera_pose(q_img[0], q_img[1], self.geometry)
         origin = np.array([cam_x, cam_y])
-        p_new = np.array(camera_to_base(self.q[0], self.q[1], x_cam, z_cam, self.geometry))
+        p_new = np.array(camera_to_base(q_img[0], q_img[1], x_cam, z_cam, self.geometry))
 
         if self.p_marker is None or not self.tracking or not self.marker_fresh(now):
             # 다시 보이기 시작하면 이전 위치를 버리고 필터를 새로 시작한다.
