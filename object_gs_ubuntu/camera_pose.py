@@ -50,5 +50,9 @@ class RobotCameraPose:
             self.T_world_base = np.linalg.inv(T_base_cam)
         return self.T_world_base @ T_base_cam
 
+    def base_in_world(self):
+        """Robot base origin (joint1 axis at camera height) in the world frame."""
+        return np.zeros(3) if self.T_world_base is None else self.T_world_base[:3, 3].copy()
+
     def is_stationary(self, timestamp):
         return self.reader.is_stationary(timestamp)

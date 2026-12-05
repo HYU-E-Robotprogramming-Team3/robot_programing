@@ -37,7 +37,8 @@ robot:
   reader: "ros_robot:RosArmReader"   # joint angles from robot_state (twolink_msgs/XYpos)
   reader_args:
     topic: robot_state
-    stationary_vel: 0.05     # [rad/s] add keyframes only while both joints are slower than this
+    max_kf_vel: 0.3          # [rad/s] add keyframes only while both joints are slower than this
+    state_latency_s: 0.0     # robot_state delay; raise (e.g. 0.05) if the map smears while turning
   # "arm_model": camera mount = camera_x/camera_y/camera_yaw in
   # twolink_kinematics/twolink_kinematics/arm_model.py (shared with the robot controller).
   # Or a JSON path written by tools/handeye.py solve.
@@ -79,7 +80,7 @@ mapping:
   use_background: true
   depth_min: 0.07
   depth_max: 1.5
-  max_gaussians_bg: 150000
+  max_gaussians_bg: 400000   # 360 deg room around the robot needs more than a single view
   max_gaussians_obj: 150000
   init_stride: 1            # pixel stride (at mapping resolution) for the first keyframe
   add_stride: 1             # ... and for new keyframes (only empty / uncovered areas)
@@ -116,3 +117,7 @@ viewer:
   scale: 0.8
   orbit_distance: 0.35     # reconstruct mode: orbit radius around the object
   trail_length: 150        # track mode: number of past marker positions drawn
+  camera_trail_length: 600 # robot mode: past camera positions drawn (green)
+  map_orbit_radius: 1.2    # robot mode: orbit view distance from the base [m]
+  map_orbit_height: 0.6    # ... and height above the camera plane [m]
+  map_top_height: 2.5      # robot mode: top view height [m] (bigger = wider area)

@@ -41,8 +41,8 @@ def arm_T_ee_cam(geometry):
 
 
 class RosArmReader(RobotStateReader):
-    def __init__(self, topic="robot_state", history_s=3.0, stationary_vel=0.05,
-                 stationary_window_s=0.2, timeout=10.0, geometry=None):
+    def __init__(self, topic="robot_state", history_s=3.0, max_kf_vel=0.3,
+                 vel_window_s=0.2, state_latency_s=0.0, timeout=10.0, geometry=None):
         try:
             import rclpy
             from twolink_msgs.msg import XYpos
@@ -52,8 +52,9 @@ class RosArmReader(RobotStateReader):
 
         self.geometry = arm_geometry(geometry)
         self.history_s = history_s
-        self.stationary_vel = stationary_vel
-        self.window = stationary_window_s
+        self.max_kf_vel = max_kf_vel      # [rad/s] faster -> image/joint mismatch, no keyframe
+        self.window = vel_window_s
+        self.latency = state_latency_s    # robot_state arrives this late after the real motion
         self.lock = threading.Lock()
         self.t = collections.deque()   # receive time [s, ROS clock]
         self.q = collections.deque()   # (q1, q2, |qvel| max)
@@ -65,7 +66,7 @@ class RosArmReader(RobotStateReader):
         self.node = rclpy.create_node("object_gs_arm_reader")
 
         def on_state(msg):
-            now = self.node.get_clock().now().nanoseconds * 1e-9
+            now = self.node.get_clock().now().nanoseconds * 1e-9 - self.latency
             with self.lock:
                 self.t.append(now)
                 self.q.append((msg.qpos1, msg.qpos2, max(abs(msg.qvel1), abs(msg.qvel2))))
@@ -111,7 +112,7 @@ class RosArmReader(RobotStateReader):
             newest = self.t[-1] if self.t else -1e9
         if timestamp - newest > 0.5:  # no fresh robot_state -> pose unknown, don't map
             return False
-        return bool(near) and max(near) < self.stationary_vel
+        return bool(near) and max(near) < self.max_kf_vel
 
     def close(self):
         try:

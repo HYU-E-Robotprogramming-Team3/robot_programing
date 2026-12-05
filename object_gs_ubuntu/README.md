@@ -62,7 +62,9 @@ cd ~/Desktop/robot_programing-main/object_gs_ubuntu && ./run_ros.sh             
 - 받는 토픽: `config.yaml`의 `ros` 항목 (컬러, 정렬된 깊이, `camera_info`)
 - 카메라가 로봇팔에 달린 경우: `robot_state`의 관절각으로 매 프레임 카메라 위치를 계산해서 3DGS 시점이 팔을 따라 움직입니다
   - 카메라 장착 위치는 `twolink_kinematics/twolink_kinematics/arm_model.py`의 `camera_x`, `camera_y`, `camera_yaw` (로봇 제어와 같은 값)
-  - 팔이 멈춰 있을 때만 새 키프레임을 추가 (움직이는 중에는 영상과 관절각 시각이 어긋나 맵이 번짐)
+  - 마커를 따라 팔이 돌면 카메라가 10°/5 cm 움직일 때마다 키프레임을 추가해서 주변 공간이 맵으로 쌓임 (마커가 안 보여도 추가)
+  - 관절 속도가 `max_kf_vel`(기본 0.3 rad/s)보다 빠를 때는 건너뜀. 돌 때 맵이 번지면 이 값을 낮추거나 `state_latency_s`를 올림
+  - 오른쪽 두 화면: 로봇 베이스를 중심으로 도는 시점, 위에서 본 전체 맵 (초록 = 카메라 경로, 빨강 = 베이스)
   - 월드 좌표계 = 시작할 때의 카메라 위치. 로봇 없이 고정 카메라로 쓰려면 `./run_ros.sh --fixed-camera`
 
 - 실행 권한 오류가 나면 `chmod +x *.sh` 또는 `bash run_realsense.sh`

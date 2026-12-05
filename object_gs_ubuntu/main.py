@@ -38,15 +38,19 @@ class KeyframeSelector:
         self.last = None  # (T_cam_obj, T_world_cam, t)
 
     def __call__(self, T_world_cam, T_world_obj, t):
-        T_cam_obj = np_inv_T(T_world_cam) @ T_world_obj
+        """T_world_obj may be None (marker not visible): decide on camera motion only."""
+        T_cam_obj = None if T_world_obj is None else np_inv_T(T_world_cam) @ T_world_obj
         if self.last is None:
             self.last = (T_cam_obj, T_world_cam, t)
             return True
         Tco, Twc, tl = self.last
         if t - tl < self.min_dt:
             return False
-        d_obj_rot = rotation_angle_deg(Tco[:3, :3].T @ T_cam_obj[:3, :3])  # new face visible?
-        d_obj_t = np.linalg.norm(Tco[:3, 3] - T_cam_obj[:3, 3])
+        if Tco is not None and T_cam_obj is not None:
+            d_obj_rot = rotation_angle_deg(Tco[:3, :3].T @ T_cam_obj[:3, :3])  # new face visible?
+            d_obj_t = np.linalg.norm(Tco[:3, 3] - T_cam_obj[:3, 3])
+        else:
+            d_obj_rot = d_obj_t = 0.0
         d_cam_rot = rotation_angle_deg(Twc[:3, :3].T @ T_world_cam[:3, :3])
         d_cam_t = np.linalg.norm(Twc[:3, 3] - T_world_cam[:3, 3])
         if max(d_obj_rot, d_cam_rot) > self.rot_deg or max(d_obj_t, d_cam_t) > self.trans_m:
@@ -227,6 +231,53 @@ def render_track_views(r, snap, K, T_world_cam, T_world_marker, trail, pivot, or
     return live, orbit, top
 
 
+def draw_path(img, K, T_world_view, pts, color=(0, 220, 0)):
+    if len(pts) < 2:
+        return img
+    uv, front = _project(K, np_inv_T(T_world_view), np.asarray(pts))
+    for a, b, fa, fb in zip(uv[:-1], uv[1:], front[:-1], front[1:]):
+        if fa and fb:
+            cv2.line(img, tuple(int(v) for v in a), tuple(int(v) for v in b), color, 2, cv2.LINE_AA)
+    return img
+
+
+def draw_point(img, K, T_world_view, p, color=(0, 0, 255)):
+    uv, front = _project(K, np_inv_T(T_world_view), np.asarray([p]))
+    if front[0]:
+        cv2.circle(img, tuple(int(v) for v in uv[0]), 6, color, -1, cv2.LINE_AA)
+    return img
+
+
+@torch.no_grad()
+def render_map_views(r, snap, K, T_world_cam, T_world_marker, trail, cam_trail, base, orbit_angle,
+                     marker_size, src, vcfg):
+    """Camera on the arm: current view + whole-map views centred on the robot base.
+    World frame = first camera pose (y down, z = initial viewing direction)."""
+    def bg_render(T):
+        out = r.render(torch.tensor(T, dtype=torch.float32), [(snap["bg"], None)])
+        return to_bgr(out["rgb"])
+
+    live = bg_render(T_world_cam)
+    draw_marker_3d(live, K, T_world_cam, T_world_marker, marker_size, trail)
+
+    def decorate(img, T_view):
+        draw_path(img, K, T_view, cam_trail)
+        draw_point(img, K, T_view, base)
+        draw_camera_3d(img, K, T_view, T_world_cam, src.K, src.W, src.H, depth=0.12)
+        draw_marker_3d(img, K, T_view, T_world_marker, marker_size, trail)
+        return img
+
+    # orbit: circle around the base, looking slightly down at it
+    R, E = vcfg.get("map_orbit_radius", 1.2), vcfg.get("map_orbit_height", 0.6)
+    eye = base + np.array([R * np.sin(orbit_angle), -E, -R * np.cos(orbit_angle)])
+    T_orbit = look_at(eye, base)
+    orbit = decorate(bg_render(T_orbit), T_orbit)
+    # top view: straight down onto the base; image up = the direction the camera faced at start
+    T_top = look_at(base + np.array([0.0, -vcfg.get("map_top_height", 2.5), 0.0]), base, up=(0, 0, 1))
+    top = decorate(bg_render(T_top), T_top)
+    return live, orbit, top
+
+
 def evaluate_track(src, snap, r, out_dir, n=8):
     """Track mode on the synthetic scene: background-only render vs. ground-truth
     background without the moving object (ghosts of the object lower the PSNR)."""
@@ -322,6 +373,10 @@ def main():
     last_T_world_obj = None
     kf_sent = 0
     trail = collections.deque(maxlen=cfg["viewer"].get("trail_length", 150))
+    cam_trail = collections.deque(maxlen=cfg["viewer"].get("camera_trail_length", 600))
+    robot_mode = hasattr(cam_pose, "base_in_world")  # camera on the arm -> map views around the base
+    FAR_AWAY = np.eye(4)
+    FAR_AWAY[:3, 3] = 1e4  # "no marker": object box far outside the scene -> nothing masked
     pivot = None
     pose_log = open(os.path.join(args.out, "marker_poses.csv"), "w", encoding="utf-8")
     pose_log.write("t,x,y,z,qw,qx,qy,qz,marker_visible\n")
@@ -344,10 +399,22 @@ def main():
                 q = np_quat_from_R(T_world_obj[:3, :3])
                 pose_log.write(f"{frame.timestamp:.4f},{','.join(f'{v:.5f}' for v in T_world_obj[:3, 3])},"
                                f"{','.join(f'{v:.5f}' for v in q)},1\n")
-                if capture_kf and cam_pose.is_stationary(frame.timestamp) and kf_sel(T_world_cam, T_world_obj, frame.timestamp):
-                    mapper.add_keyframe(frame.color_bgr, frame.depth, T_world_cam, T_world_obj,
-                                        build_loss_mask(frame, info, cfg["masking"]))
-                    kf_sent += 1
+            cam_trail.append(T_world_cam[:3, 3].copy())
+
+            # Keyframes: whenever the camera (or the marker) moved enough and the arm is slow
+            # enough for the joint angles to match the image. In track mode the map grows even
+            # while the marker is out of view (the marker box is then simply not masked).
+            if T_cam_obj is not None:
+                T_wo_kf = T_world_cam @ T_cam_obj
+            elif track and robot_mode:
+                T_wo_kf = FAR_AWAY
+            else:
+                T_wo_kf = None
+            if (capture_kf and T_wo_kf is not None and cam_pose.is_stationary(frame.timestamp)
+                    and kf_sel(T_world_cam, T_wo_kf if T_cam_obj is not None else None, frame.timestamp)):
+                mapper.add_keyframe(frame.color_bgr, frame.depth, T_world_cam, T_wo_kf,
+                                    build_loss_mask(frame, info, cfg["masking"]))
+                kf_sent += 1
 
             n_frames += 1
             el = time.time() - t_start
@@ -359,7 +426,16 @@ def main():
                 live = label(live.copy(), f"input {fps:.0f}fps  marker={'OK' if T_cam_obj is not None else 'lost'}  kf={'on' if capture_kf else 'off'}")
                 if T_cam_obj is not None:
                     live = put_bottom(live, pose_text(T_world_cam @ T_cam_obj))
-                if track and snap is not None and pivot is not None:
+                if track and robot_mode and snap is not None:
+                    orbit_angle = orbit_angle + 0.01 if orbit_on else orbit_angle
+                    cur = T_world_cam @ T_cam_obj if T_cam_obj is not None else None
+                    rend, orb, top = render_map_views(view_r, snap, src.K, T_world_cam, cur, list(trail),
+                                                      list(cam_trail), cam_pose.base_in_world(), orbit_angle,
+                                                      cfg["aruco"]["marker_size"], src, cfg["viewer"])
+                    rend = label(rend, f"3DGS (current view)  it={st['iter']} ({st['it_per_s']:.0f}/s) kf={st['keyframes']} N={st['n_bg']}")
+                    orb = label(orb, "map (orbit around robot)  white = camera, green = path")
+                    dep = label(top, "map (top view, up = start direction)  red = robot base")
+                elif track and snap is not None and pivot is not None:
                     orbit_angle = 0.6 * np.sin(time.time() * 0.5) if orbit_on else orbit_angle
                     cur = T_world_cam @ T_cam_obj if T_cam_obj is not None else None
                     rend, orb, top = render_track_views(view_r, snap, src.K, T_world_cam, cur, list(trail), pivot,
