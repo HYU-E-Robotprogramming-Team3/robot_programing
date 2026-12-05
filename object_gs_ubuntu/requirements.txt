@@ -1,0 +1,8 @@
+# torch / torchvision are installed separately (CUDA build), see setup_ubuntu.sh
+numpy
+opencv-python>=4.7     # includes cv2.aruco (ArucoDetector, CharucoDetector)
+pyyaml
+plyfile
+pillow
+scipy                  # tools/handeye.py --euler
+pyrealsense2

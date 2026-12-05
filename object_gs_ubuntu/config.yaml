@@ -1,0 +1,105 @@
+# ---------------------------------------------------------------- mode
+#  track       : scene background as 3DGS + live marker pose drawn inside it (poses -> CSV)
+#  reconstruct : reconstruct the object that carries the marker as its own Gaussians
+mode: track
+
+track:
+  # box around the marker (marker frame, meters) treated as "moving" and kept out of the
+  # background: the printed sheet + fingers holding it. z: + towards camera, - behind.
+  mask_box_min: [-0.08, -0.08, -0.06]
+  mask_box_max: [0.08, 0.08, 0.03]
+
+# ---------------------------------------------------------------- input
+camera:            # RealSense (D405 / D435 ...). Mapping uses this resolution directly.
+  width: 640
+  height: 480
+  fps: 30
+
+synthetic:         # --source synthetic (no hardware)
+  width: 640
+  height: 480
+  fps: 30
+  pose_noise_mm: 2.0     # emulated ArUco error
+  pose_noise_deg: 1.0
+
+# Phase 1: fixed camera -> identity. Phase 2 (robot): replaced by FK(q) @ T_ee_cam.
+T_world_cam: null
+
+# Phase 2 (eye-in-hand). Leave reader empty for the fixed-camera setup.
+robot:
+  reader: ""                 # e.g. "my_robot:MyArmReader" (implements camera_pose.RobotStateReader)
+  reader_args: {}
+  T_ee_cam_json: calib_data/T_ee_cam.json   # written by tools/handeye.py solve
+
+# ---------------------------------------------------------------- marker
+aruco:
+  dictionary: DICT_4X4_50
+  marker_size: 0.06          # printed black-square side length in meters (measured: 60 mm)
+  # marker id -> T_marker_obj (object frame expressed in the marker frame, 4x4 row-major).
+  # Simplest: object frame == marker frame (identity). For a marker cube, add one entry
+  # per face. The id must match the printed marker (shown as id=N in the viewer).
+  object_markers:
+    0: [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+  min_side_px: 30
+  max_reproj_px: 2.0
+  smooth_translation: 0.6    # EMA weight of the new measurement
+  smooth_rotation: 0.6
+  max_jump_m: 0.05           # bigger jump -> re-initialize the filter
+
+# ---------------------------------------------------------------- keyframes
+keyframes:
+  kf_rot_deg: 10            # object/camera rotated this much -> new keyframe
+  kf_trans_m: 0.05
+  kf_min_interval_s: 0.3
+
+masking:
+  mask_markers: true        # exclude the printed marker from the loss
+  mask_skin: true           # exclude skin-coloured pixels (hand holding the marker/object)
+
+# ---------------------------------------------------------------- mapping
+mapping:
+  downscale: 0.5            # mapping resolution factor (0.5 -> 320x240). 1.0 = full detail, ~3x slower
+  # object bounding box in the OBJECT frame (meters). Marker frame: x right, y up
+  # on the paper, z out of the paper towards the camera. Points inside -> object set.
+  object_bbox_min: [-0.10, -0.10, -0.15]
+  object_bbox_max: [0.10, 0.10, 0.02]
+  use_background: true
+  depth_min: 0.07
+  depth_max: 1.5
+  max_gaussians_bg: 150000
+  max_gaussians_obj: 150000
+  init_stride: 1            # pixel stride (at mapping resolution) for the first keyframe
+  add_stride: 1             # ... and for new keyframes (only empty / uncovered areas)
+  add_alpha_th: 0.5
+  add_depth_th: 0.03
+  max_init_scale: 0.01
+  edge_depth_jump: 0.05     # skip pixels whose 5x5 depth range > 5% of depth (edge/flying pixels)
+
+  iters_per_round: 10
+  window_recent: 4
+  window_random: 2
+  lambda_dssim: 0.2
+  beta_depth: 0.5
+  gamma_iso: 10.0
+  densify_every: 150
+  densify_grad_th: 0.0002
+  prune_min_opacity: 0.02
+  prune_max_scale: 0.05
+  split_scale: 0.006
+  opacity_reset_every: 0     # 0 = off (resets hurt online mapping)
+
+  pose_refine_after: 300     # iterations before per-keyframe object pose refinement
+  lr_pose: 0.0005
+  pose_prior: 1.0
+
+  lr:
+    means: 0.0002
+    log_scales: 0.005
+    quats: 0.001
+    opacity_logits: 0.05
+    color_logits: 0.01
+
+viewer:
+  scale: 0.8
+  orbit_distance: 0.35     # reconstruct mode: orbit radius around the object
+  trail_length: 150        # track mode: number of past marker positions drawn
