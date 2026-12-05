@@ -74,6 +74,24 @@
 - 토픽 이름과 타입은 이 문서의 표를 따름
 - 표에 없는 토픽을 역할 사이에 새로 쓰려면 먼저 이 문서에 추가
 
+## 작업 방식
+
+- `main`: 빌드와 실행이 되는 상태를 유지, 직접 push하지 않음
+- 역할마다 `main`에서 기능 브랜치를 만들어 작업
+- 기능 브랜치에서는 자기 패키지 폴더만 수정
+
+| 역할 | 브랜치 | 수정하는 폴더 |
+|---|---|---|
+| 인식 | `feat/marker_detection` | `marker_detection/` |
+| 기구학·제어 | `feat/twolink_kinematics` | `twolink_kinematics/` |
+| 메인 | `feat/twolink_control` | `twolink_control/` |
+| 시각화 | `feat/twolink_gazebo` | `twolink_gazebo/` |
+
+- 공통 파일(`twolink_msgs/`, `twolink_bringup/`, `README.md`): 팀에 먼저 알린 뒤 별도 브랜치에서 수정, 기능 브랜치보다 먼저 `main`에 반영
+- `main` 반영: 기능 브랜치를 push한 뒤 GitHub에서 PR로 병합
+- PR 전 확인: 자기 패키지의 테스트 통과, `main`의 최신 내용 반영
+- 다른 PR이 병합된 뒤: 자기 브랜치에 `main`을 받아 옴
+
 ## 메시지 수정 절차
 
 1. `twolink_msgs/msg/` 안의 파일을 수정하고, 이 문서의 표도 함께 수정
