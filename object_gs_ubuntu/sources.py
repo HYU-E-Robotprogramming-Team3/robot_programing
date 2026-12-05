@@ -50,6 +50,108 @@ class RealSenseSource:
         self.pipe.stop()
 
 
+class RosSource:
+    """Color + aligned depth from ROS 2 topics (realsense2_camera driver), so the camera
+    can be shared with marker_detection. Needs `source /opt/ros/humble/setup.bash` and the
+    driver started with `align_depth.enable:=true`."""
+
+    def __init__(self, color_topic="/camera/camera/color/image_raw",
+                 depth_topic="/camera/camera/aligned_depth_to_color/image_raw",
+                 info_topic="/camera/camera/color/camera_info", slop=0.02, timeout=10.0):
+        import queue
+        import threading
+
+        try:
+            import rclpy
+            import message_filters
+            from rclpy.qos import qos_profile_sensor_data
+            from sensor_msgs.msg import CameraInfo, Image
+        except ImportError as e:
+            raise RuntimeError("ROS 2 not found. Run: source /opt/ros/humble/setup.bash") from e
+
+        self.rclpy = rclpy
+        if not rclpy.ok():
+            rclpy.init()
+        self.node = rclpy.create_node("object_gs_ros_source")
+        self.frames = queue.Queue(maxsize=1)  # keep only the newest pair
+        self.info = None
+        info_evt = threading.Event()
+
+        def on_info(msg):
+            if self.info is None:
+                self.info = msg
+                info_evt.set()
+
+        self.node.create_subscription(CameraInfo, info_topic, on_info, 10)
+        subs = [message_filters.Subscriber(self.node, Image, t, qos_profile=qos_profile_sensor_data)
+                for t in (color_topic, depth_topic)]
+        self.sync = message_filters.ApproximateTimeSynchronizer(subs, queue_size=10, slop=slop)
+        self.sync.registerCallback(self._on_pair)
+
+        self.executor = rclpy.executors.SingleThreadedExecutor()
+        self.executor.add_node(self.node)
+        self.spin_thread = threading.Thread(target=self.executor.spin, daemon=True)
+        self.spin_thread.start()
+
+        print(f"[ros] waiting for {info_topic} ...")
+        if not info_evt.wait(timeout):
+            self.close()
+            raise RuntimeError(f"no CameraInfo on {info_topic}. Is realsense2_camera running "
+                               "with align_depth.enable:=true?")
+        self.W, self.H = self.info.width, self.info.height
+        self.K = np.array(self.info.k, np.float64).reshape(3, 3)
+        self.dist = np.asarray(self.info.d, np.float64) if len(self.info.d) else np.zeros(5)
+
+    @staticmethod
+    def _img(msg):
+        enc = msg.encoding.lower()
+        if enc in ("bgr8", "rgb8"):
+            a = np.frombuffer(msg.data, np.uint8).reshape(msg.height, msg.step)[:, :msg.width * 3]
+            a = a.reshape(msg.height, msg.width, 3)
+            return (a[..., ::-1] if enc == "rgb8" else a).copy()
+        if enc in ("16uc1", "mono16"):  # millimeters (REP 118)
+            a = np.frombuffer(msg.data, np.uint16).reshape(msg.height, msg.step // 2)[:, :msg.width]
+            return a.astype(np.float32) * 0.001
+        if enc == "32fc1":  # meters
+            a = np.frombuffer(msg.data, np.float32).reshape(msg.height, msg.step // 4)[:, :msg.width]
+            return a.copy()
+        raise ValueError(f"unsupported image encoding {msg.encoding}")
+
+    def _on_pair(self, color_msg, depth_msg):
+        import queue
+
+        try:
+            item = (self._img(color_msg), self._img(depth_msg),
+                    color_msg.header.stamp.sec + color_msg.header.stamp.nanosec * 1e-9)
+        except ValueError as e:
+            self.node.get_logger().error(str(e), throttle_duration_sec=2.0)
+            return
+        try:
+            self.frames.get_nowait()
+        except queue.Empty:
+            pass
+        self.frames.put(item)
+
+    def read(self):
+        import queue
+
+        while True:
+            try:
+                color, depth, t = self.frames.get(timeout=5.0)
+                return Frame(color, depth, t)
+            except queue.Empty:
+                print("[ros] no synchronized color/depth frames for 5 s, still waiting ...", flush=True)
+
+    def close(self):
+        try:
+            self.executor.shutdown()
+            self.node.destroy_node()
+            if self.rclpy.ok():
+                self.rclpy.shutdown()
+        except Exception:
+            pass
+
+
 class SyntheticSource:
     """A rendered test scene: textured wall + floor (background) and a textured box
     (object) that rotates in front of a fixed camera. Provides the ground-truth object

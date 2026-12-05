@@ -15,6 +15,12 @@ camera:            # RealSense (D405 / D435 ...). Mapping uses this resolution d
   height: 480
   fps: 30
 
+ros:               # --source ros (default): topics of realsense2_camera (align_depth.enable:=true)
+  color_topic: /camera/camera/color/image_raw
+  depth_topic: /camera/camera/aligned_depth_to_color/image_raw
+  info_topic: /camera/camera/color/camera_info
+  slop: 0.02             # max color/depth stamp difference [s]
+
 synthetic:         # --source synthetic (no hardware)
   width: 640
   height: 480

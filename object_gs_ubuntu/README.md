@@ -38,9 +38,29 @@ bash setup_ubuntu.sh --udev
 ## 2. 실행
 
 ```bash
+./run_ros.sh            # ROS 2 카메라 토픽 (로봇 제어와 카메라 공유, 기본)
 ./run_synthetic.sh      # 하드웨어 없이 합성 장면으로 확인 (회전하는 상자)
-./run_realsense.sh      # RealSense
+./run_realsense.sh      # RealSense를 직접 엶 (ROS 카메라 드라이버와 동시 사용 불가)
 ```
+
+### 로봇 제어와 같이 실행 (`run_ros.sh`)
+
+RealSense는 ROS 드라이버 하나만 열고, `marker_detection`과 3DGS가 같은 토픽을 받습니다.
+`.venv`는 시스템 `python3`(Ubuntu 22.04 = 3.10)로 만들어야 `rclpy`를 쓸 수 있습니다.
+
+```bash
+# 터미널마다 먼저: source /opt/ros/humble/setup.bash && source ~/Desktop/robot_programing-main/install/setup.bash
+ros2 launch realsense2_camera rs_launch.py align_depth.enable:=true \
+  rgb_camera.color_profile:=640x480x30 depth_module.depth_profile:=640x480x30   # 1. 카메라
+ros2 launch twolink_gazebo gazebo.launch.py                                      # 2. 시각화
+ros2 run marker_detection detection_realsense                                    # 3. 마커 인식
+ros2 run twolink_kinematics tracking_node                                        # 4. 기구학·제어
+ros2 run twolink_control serial_node                                             # 5. 로봇 (실기기)
+cd ~/Desktop/robot_programing-main/object_gs_ubuntu && ./run_ros.sh              # 6. 3DGS
+```
+
+- 받는 토픽: `config.yaml`의 `ros` 항목 (컬러, 정렬된 깊이, `camera_info`)
+- 카메라가 로봇에 달려 움직이면 3DGS 배경이 흐트러집니다. 고정 카메라 전제는 그대로입니다 (6장 참고)
 
 - 실행 권한 오류가 나면 `chmod +x *.sh` 또는 `bash run_realsense.sh`
 - 추가 인자는 `main.py`로 전달됩니다: `./run_synthetic.sh --headless --duration 60` (창 없이 60초 자체 테스트 + 품질 측정)

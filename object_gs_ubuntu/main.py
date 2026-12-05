@@ -264,7 +264,9 @@ def evaluate_synthetic(src, snap, r, out_dir, n=12):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", default=os.path.join(os.path.dirname(__file__), "config.yaml"))
-    ap.add_argument("--source", choices=["realsense", "synthetic"], default="realsense")
+    ap.add_argument("--source", choices=["ros", "realsense", "synthetic"], default="ros",
+                    help="ros: subscribe to realsense2_camera topics (camera shared with the robot), "
+                         "realsense: open the camera directly, synthetic: no hardware")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--duration", type=float, default=0, help="stop after N seconds (0 = run until q)")
     ap.add_argument("--out", default="output")
@@ -279,7 +281,11 @@ def main():
         cfg["mapping"]["object_bbox_max"] = cfg["track"]["mask_box_max"]
     print(f"[mode] {'track (3DGS background + live marker)' if track else 'reconstruct (object Gaussians)'}")
 
-    if args.source == "realsense":
+    if args.source == "ros":
+        from sources import RosSource
+
+        src = RosSource(**cfg.get("ros", {}))
+    elif args.source == "realsense":
         from sources import RealSenseSource
 
         src = RealSenseSource(**cfg["camera"])
