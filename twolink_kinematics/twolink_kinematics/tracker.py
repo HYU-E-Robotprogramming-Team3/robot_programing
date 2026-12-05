@@ -4,8 +4,10 @@ ROS에 의존하지 않는 순수 계산 모듈이다. 시각은 모두 호출�
 
 동작 순서
 1. 카메라 측정값과 현재 관절각으로 마커의 base 좌표를 구하고 필터를 건다.
-2. 마커를 영상 중앙에 두는 자세 중에서, 목표 거리와 마커 정면 각도를 함께 고려해 거리를 고른다.
-3. 역기구학으로 목표 관절각을 구한다.
+2. 추종을 시작할 때는 마커를 영상 중앙에 두는 역기구학 해를 목표 자세로 삼는다.
+3. 매 주기 목표 자세를 영상 중앙, 거리, 마커 정면 각도의 절충 비용이 줄어드는 쪽으로 옮긴다.
+   관절이 2개라 세 조건을 모두 맞출 수 없으므로, 마커가 영상 중앙에서 조금 벗어나는 것을 허용한다.
+   팔꿈치 방향은 추종을 시작할 때의 방향을 유지한다.
 4. 속도 제한을 두고 목표 관절각 쪽으로 명령을 옮긴다.
 """
 import math
@@ -14,8 +16,21 @@ from dataclasses import dataclass
 import numpy as np
 
 from twolink_kinematics.arm_model import (
-    ArmGeometry, camera_pose, camera_to_base, marker_normal_in_camera, wrap_angle)
+    ArmGeometry, base_to_camera, camera_pose, camera_to_base, marker_normal_in_camera, wrap_angle)
 from twolink_kinematics.ik import camera_ik_all, near, pick_branch, virtual_elbow
+
+
+LIMIT_ANGLE_SCALE = math.radians(0.5)   # 각도 한계(영상 중앙, 팔꿈치)를 넘은 각도에 주는 벌점의 척도 [rad]
+LIMIT_DISTANCE_SCALE = 0.005            # 최소 거리보다 가까워진 거리에 주는 벌점의 척도 [m]
+MAX_REFINE_STEP = 0.3                   # 목표 자세를 한 번에 옮기는 최대 크기 [rad]
+ELBOW_MARGIN = math.radians(5.0)        # 팔꿈치 방향이 바뀌는 경계에서 띄워 두는 각도 [rad]
+GOAL_STEP_SCALE = 0.2                   # 목표 자세가 직전 목표에서 멀어지는 것에 주는 벌점의 척도 [rad]
+
+
+def soften(error):
+    """잔차의 크기가 1을 넘으면 비용이 제곱 대신 선형으로 늘어나게 바꾼다 (Huber 비용)."""
+    size = abs(error)
+    return error if size <= 1.0 else math.copysign(math.sqrt(2.0 * size - 1.0), error)
 
 
 @dataclass
@@ -23,13 +38,16 @@ class TrackerConfig:
     """추종 로직의 설정값."""
 
     desired_distance: float = 0.30   # 마커와 유지할 거리 [m]
-    distance_min: float = 0.15       # 고를 수 있는 거리 범위 [m]
-    distance_max: float = 0.60
-    distance_rate: float = 0.4       # 거리 목표를 옮기는 속도 [m/s]
-    # 거리와 정면 각도 psi의 절충 비용 J = (dD / distance_scale)^2 + facing_weight * (psi / facing_scale)^2
-    facing_weight: float = 1.0       # 0이면 거리만 맞춘다.
+    distance_min: float = 0.15       # 카메라가 마커에 이보다 가까이 가지 않는다 [m]
+    distance_max: float = 0.60       # 시작 자세를 찾을 때 쓰는 거리의 상한 [m]
+    distance_rate: float = 0.4       # 거리 기준을 옮기는 속도 [m/s]
+    # 영상 중앙 오차 c, 거리 오차 dD, 정면 각도 오차 psi의 절충 비용
+    # J = (c / center_scale)^2 + (dD / distance_scale)^2 + facing_weight * (psi / facing_scale)^2
+    facing_weight: float = 4.0       # 클수록 마커 정면을 더 따라간다. 0이면 중앙과 거리만 맞춘다.
+    center_scale: float = math.radians(5.0)    # [rad]
     distance_scale: float = 0.05     # [m]
     facing_scale: float = math.radians(10.0)   # [rad]
+    center_limit: float = math.radians(20.0)   # 마커가 영상 중앙에서 벗어날 수 있는 한계 [rad]
     facing_timeout: float = 0.5      # 마커 법선을 이 시간 안에 봤을 때만 정면 각도를 고려 [s]
     # 마커 추정 필터 (1이면 필터 없음). 좌우 방향은 빠르게, 거리는 천천히 반영한다.
     filter_direction: float = 0.7
@@ -63,9 +81,11 @@ class Tracker:
 
         self.tracking = False
         self.branch = 1           # 사용 중인 팔꿈치 해 (+1 또는 -1)
-        self.distance = None      # 지금 역기구학에 쓰는 거리 목표 [m]
-        self.psi = None           # 목표 자세의 정면 각도 오차 [rad]
-        self.q_goal = None        # 역기구학으로 구한 목표 관절각
+        self.distance_ref = None  # 비용에 쓰는 거리 기준. 목표 거리 쪽으로 천천히 옮긴다 [m]
+        self.center = None        # 목표 자세의 영상 중앙 오차 [rad]
+        self.distance = None      # 목표 자세의 카메라와 마커 사이 거리 [m]
+        self.psi = None           # 목표 자세의 정면 각도 오차 [rad]. 법선을 모르면 None
+        self.q_goal = None        # 목표 관절각
         self.q_cmd = None         # 로봇에 보내는 관절 명령
 
     # ---------------- 입력 ----------------
@@ -131,33 +151,77 @@ class Tracker:
         age = min(now - self.q_time, 0.15)
         return self.q + self.qvel * age
 
-    def choose_distance(self, now):
-        """마커를 중앙에 두는 자세들 중에서 거리와 정면 각도의 절충 비용이 가장 작은 거리를 고른다.
-
-        반환: (거리, 그 자세의 정면 각도 오차 psi). 법선을 모르면 psi는 None이다.
-        """
+    def facing_known(self, now):
+        """마커 법선을 최근에 봐서 정면 각도를 비용에 넣을 수 있는지 확인한다."""
         cfg = self.config
-        facing_known = (cfg.facing_weight > 0.0 and self.normal_angle is not None
-                        and now - self.normal_time < cfg.facing_timeout)
-        if not facing_known:
-            return cfg.desired_distance, None
-        want = self.normal_angle + math.pi   # 광축이 향해야 할 방향 (법선의 반대)
-        best = None
-        steps = int(round((cfg.distance_max - cfg.distance_min) / 0.01))
-        for i in range(steps + 1):
-            distance = cfg.distance_min + 0.01 * i
-            solutions, _, reachable = camera_ik_all(self.p_marker, distance, self.geometry)
-            if not reachable:
+        return (cfg.facing_weight > 0.0 and self.normal_angle is not None
+                and now - self.normal_time < cfg.facing_timeout)
+
+    def pose_errors(self, q):
+        """관절각 q에서의 (영상 중앙 오차 [rad], 카메라와 마커 사이 거리 [m], 정면 각도 오차 [rad])."""
+        x_cam, z_cam = base_to_camera(q[0], q[1], self.p_marker[0], self.p_marker[1], self.geometry)
+        psi = None
+        if self.normal_angle is not None:
+            # 광축이 마커 법선의 반대 방향을 향하면 정면이다.
+            psi = wrap_angle(q[0] + q[1] + self.geometry.camera_yaw - (self.normal_angle + math.pi))
+        return math.atan2(x_cam, z_cam), math.hypot(x_cam, z_cam), psi
+
+    def residuals(self, q, q_previous, use_facing):
+        """절충 비용 J의 잔차 벡터 (J = 잔차 제곱합). q_previous는 직전 주기의 목표 자세다."""
+        cfg = self.config
+        center, distance, psi = self.pose_errors(q)
+        elbow = self.branch * virtual_elbow(self.p_marker, q[0], self.geometry.link1_length)
+        return np.array([
+            center / cfg.center_scale,
+            # 팔이 닿지 않는 거리 때문에 영상 중앙을 포기하지 않도록 거리 오차의 영향을 제한한다.
+            soften((distance - self.distance_ref) / cfg.distance_scale),
+            math.sqrt(cfg.facing_weight) * psi / cfg.facing_scale if use_facing else 0.0,
+            # 마커가 화면 가장자리로 나가거나 카메라가 마커에 너무 가까워지지 않게 막는 벌점
+            max(abs(center) - cfg.center_limit, 0.0) / LIMIT_ANGLE_SCALE,
+            max(cfg.distance_min - distance, 0.0) / LIMIT_DISTANCE_SCALE,
+            # 팔꿈치 방향을 유지한다 (반대 방향의 자세로 가며 팔을 크게 휘두르지 않게).
+            (max(ELBOW_MARGIN - elbow, 0.0)
+             + max(elbow - (math.pi - ELBOW_MARGIN), 0.0)) / LIMIT_ANGLE_SCALE,
+            # 측정 잡음 때문에 목표 자세가 흔들리지 않도록 직전 목표 가까이에 머물게 한다.
+            (q[0] - q_previous[0]) / GOAL_STEP_SCALE,
+            (q[1] - q_previous[1]) / GOAL_STEP_SCALE])
+
+    def refine_goal(self, q_start, use_facing):
+        """q_start에서 출발해 절충 비용이 줄어드는 쪽으로 목표 자세를 옮긴다 (Levenberg-Marquardt).
+
+        가까운 최솟값으로만 가므로, 목표가 멀리 떨어진 자세로 갑자기 바뀌지 않는다.
+        """
+        q_start = np.array(q_start, dtype=float)
+        q = q_start.copy()
+        r = self.residuals(q, q_start, use_facing)
+        cost = float(r @ r)
+        damping = 1e-3
+        for _ in range(20):
+            jacobian = np.empty((len(r), 2))
+            for k in range(2):
+                dq = np.zeros(2)
+                dq[k] = 1e-5
+                jacobian[:, k] = (self.residuals(q + dq, q_start, use_facing)
+                                  - self.residuals(q - dq, q_start, use_facing)) / 2e-5
+            # 직전 목표에 머물게 하는 항이 있어 hessian은 항상 역행렬을 가진다.
+            hessian = jacobian.T @ jacobian
+            step = np.linalg.solve(hessian + damping * np.diag(np.diag(hessian)), -jacobian.T @ r)
+            size = float(np.linalg.norm(step))
+            if size > MAX_REFINE_STEP:
+                step *= MAX_REFINE_STEP / size
+            r_new = self.residuals(q + step, q_start, use_facing)
+            cost_new = float(r_new @ r_new)
+            if cost_new >= cost:
+                damping *= 10.0
+                if damping > 1e6:
+                    break
                 continue
-            q = pick_branch(solutions, self.branch)
-            psi = wrap_angle(q[0] + q[1] + self.geometry.camera_yaw - want)
-            cost = (((distance - cfg.desired_distance) / cfg.distance_scale) ** 2
-                    + cfg.facing_weight * (psi / cfg.facing_scale) ** 2)
-            if best is None or cost < best[0]:
-                best = (cost, distance, psi)
-        if best is None:
-            return cfg.desired_distance, None
-        return best[1], best[2]
+            converged = cost - cost_new < 1e-9
+            q, r, cost = q + step, r_new, cost_new
+            damping = max(damping * 0.3, 1e-6)
+            if converged:
+                break
+        return q
 
     def solve(self, distance):
         """마커를 중앙, 거리 distance에 두는 관절각. 닿지 않으면 닿는 거리 중 가장 가까운 것을 쓴다.
@@ -197,16 +261,21 @@ class Tracker:
         if not self.tracking:
             self.tracking = True
             self.q_cmd = self.estimate_q(now)
-            self.distance = self.marker_range   # 지금 거리에서 시작해 방향부터 맞춘다.
+            self.distance_ref = self.marker_range   # 지금 거리에서 시작해 방향부터 맞춘다.
             # 지금 자세의 팔꿈치 방향을 그대로 쓴다 (반대 해로 가며 팔을 크게 휘두르지 않게).
             elbow = virtual_elbow(self.p_marker, self.q_cmd[0], self.geometry.link1_length)
             self.branch = 1 if elbow >= 0.0 else -1
+            # 마커를 영상 중앙에 두는 역기구학 해에서 출발한다.
+            self.q_goal, _ = self.solve(self.distance_ref)
 
-        # 거리 목표를 천천히 옮긴다. 역기구학 해는 매 순간 마커를 중앙에 두므로 방향이 먼저 맞는다.
-        target, self.psi = self.choose_distance(now)
+        # 거리 기준을 목표 거리 쪽으로 천천히 옮기고, 목표 자세를 절충 비용이 줄어드는 쪽으로 옮긴다.
         max_change = cfg.distance_rate * dt
-        self.distance += float(np.clip(target - self.distance, -max_change, max_change))
-        self.q_goal, self.distance = self.solve(self.distance)
+        self.distance_ref += float(
+            np.clip(cfg.desired_distance - self.distance_ref, -max_change, max_change))
+        use_facing = self.facing_known(now)
+        self.q_goal = self.refine_goal(self.q_goal, use_facing)
+        self.center, self.distance, psi = self.pose_errors(self.q_goal)
+        self.psi = psi if use_facing else None
 
         # 속도 제한을 두고 목표 관절각 쪽으로 옮긴다.
         error = self.q_goal - self.q_cmd

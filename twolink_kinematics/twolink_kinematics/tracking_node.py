@@ -83,7 +83,8 @@ class TrackingNode(Node):
             psi = '' if tracker.psi is None else f', facing={math.degrees(tracker.psi):+.0f} deg'
             self.get_logger().info(
                 f'marker=({tracker.p_marker[0]:+.3f}, {tracker.p_marker[1]:+.3f}) m, '
-                f'distance={tracker.distance:.2f} m{psi}, '
+                f'distance={tracker.distance:.2f} m, '
+                f'center={math.degrees(tracker.center):+.0f} deg{psi}, '
                 f'goal=({tracker.q_goal[0]:+.3f}, {tracker.q_goal[1]:+.3f}), '
                 f'cmd=({q_cmd[0]:+.3f}, {q_cmd[1]:+.3f})')
 
