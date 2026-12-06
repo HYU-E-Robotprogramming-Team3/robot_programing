@@ -1,10 +1,18 @@
 #!/usr/bin/env python3
 
+import math
+
 import rclpy
 from rclpy.node import Node
 from trajectory_msgs.msg import JointTrajectory, JointTrajectoryPoint
 from sensor_msgs.msg import JointState
 from twolink_msgs.msg import XYpos
+
+
+def wrap_angle(angle):
+    """각도를 -pi~pi 범위로 바꾼다."""
+    return math.atan2(math.sin(angle), math.cos(angle))
+
 
 class JointPublisher(Node):
     """ Joint 상태와 Trajectory를 발행하는 ROS2 노드 """
@@ -17,6 +25,7 @@ class JointPublisher(Node):
         # 초기화된 관절 위치 값
         self.position1_ = 0.0
         self.position2_ = 0.0
+        self.raw_prev_ = None   # 로봇이 보낸 직전 관절각 (-pi~pi로 잘린 값)
 
         # 'robot_state' 토픽 구독
         self.subscription = self.create_subscription(
@@ -59,9 +68,18 @@ class JointPublisher(Node):
     def feedback_callback(self, msg):
         """
         'robot_state' 토픽으로부터 데이터를 수신하여 관절 위치를 업데이트합니다.
+
+        로봇은 관절각을 -pi~pi로 잘라서 보낸다. 그대로 trajectory 목표로 쓰면 값이 -pi와 pi 사이를
+        넘어갈 때 joint_trajectory_controller가 숫자대로 보간해서 관절이 반대쪽으로 한 바퀴 돈다.
+        그래서 직전 값과의 차이를 -pi~pi로 바꿔 누적한 연속값을 쓴다.
         """
-        self.position1_ = msg.qpos1
-        self.position2_ = msg.qpos2
+        if self.raw_prev_ is None:
+            self.position1_ = msg.qpos1
+            self.position2_ = msg.qpos2
+        else:
+            self.position1_ += wrap_angle(msg.qpos1 - self.raw_prev_[0])
+            self.position2_ += wrap_angle(msg.qpos2 - self.raw_prev_[1])
+        self.raw_prev_ = (msg.qpos1, msg.qpos2)
 
         self.get_logger().info(f'Received feedback: qpos1={self.position1_}, qpos2={self.position2_}')
 

@@ -13,6 +13,8 @@ GEOMETRY = ArmGeometry()
 AIM = aim_geometry(GEOMETRY)    # 정렬 기준점(link2 끝점)에서 본 값을 계산할 때 쓰는 치수
 START = (0.3, 1.2)              # 추종을 시작하는 관절각 [rad]
 HALF_FOV = math.radians(34.0)   # 카메라 수평 화각의 절반 [rad]
+# 위치 잡기 단계를 끈 설정. 허용 오차 안에서만 정면을 맞추는 동작을 확인할 때 쓴다.
+NO_REPOSITION = TrackerConfig(reposition_enter=math.pi)
 
 
 def place_marker(distance, rotation_deg):
@@ -172,13 +174,62 @@ def test_facing_reduces_facing_error_within_tolerances():
     assert_within_tolerances(tracker)
 
 
-def test_tolerances_hold_for_strongly_rotated_marker():
-    tracker = Tracker()
+def test_tolerances_hold_for_strongly_rotated_marker_without_repositioning():
+    tracker = Tracker(config=NO_REPOSITION)
     marker, normal_angle = place_marker(0.30, 40.0)
     _, error_facing, _ = follow(tracker, marker, normal_angle)
-    # 정면을 다 맞추지 못해도 허용 오차 밖으로 나가지 않는다.
+    # 위치 잡기 단계가 없으면 정면을 다 맞추지 못해도 허용 오차 밖으로 나가지 않는다.
     assert abs(error_facing) < math.radians(40.0)
     assert_within_tolerances(tracker)
+
+
+def max_bearing_while_following(tracker, marker, normal_angle, steps=200):
+    """follow와 같이 추종하면서 마커가 광축에서 가장 크게 벗어난 각도 [rad]도 함께 반환한다."""
+    q = list(START)
+    largest = 0.0
+    for i in range(steps):
+        now = i * 0.05
+        tracker.update_state(q[0], q[1], 0.0, 0.0, now)
+        x_cam, z_cam = base_to_camera(q[0], q[1], marker[0], marker[1], GEOMETRY)
+        largest = max(largest, abs(math.atan2(x_cam, z_cam)) if z_cam > 0.0 else math.pi)
+        _, _, heading = camera_pose(q[0], q[1], GEOMETRY)
+        beta = heading + math.pi - normal_angle
+        tracker.update_marker(
+            x_cam, z_cam, (math.cos(beta / 2), 0.0, -math.sin(beta / 2), 0.0), now)
+        command = tracker.step(now, 0.05)
+        q = [float(command[0]), float(command[1])]
+    _, _, heading = camera_pose(q[0], q[1], GEOMETRY)
+    return wrap_angle(heading - (normal_angle + math.pi)), largest
+
+
+def test_repositioning_faces_strongly_rotated_marker_then_returns_to_distance():
+    marker, normal_angle = place_marker(0.30, -40.0)
+    _, error_without, _ = follow(Tracker(config=NO_REPOSITION), marker, normal_angle)
+    tracker = Tracker()
+    error_with, largest_bearing = max_bearing_while_following(tracker, marker, normal_angle)
+    # 거리를 무시하고 위치를 잡으면 허용 오차 안에서보다 훨씬 정면에 가까워진다.
+    assert abs(error_without) > math.radians(30.0)
+    assert abs(error_with) < tracker.config.reposition_exit
+    # 옮겨 가는 동안 마커가 화면 안에 있다.
+    assert largest_bearing < HALF_FOV
+    # 정면을 맞춘 뒤에는 목표 거리로 돌아온다.
+    assert not tracker.repositioning and not tracker.returning
+    assert_within_tolerances(tracker)
+
+
+def test_repositioning_without_facing_pose_keeps_marker_centered():
+    # 이 방향은 마커를 중앙에 둔 채 정면에서 볼 수 있는 자세가 작업 영역에 없다.
+    marker, normal_angle = place_marker(0.30, 40.0)
+    _, error_without, _ = follow(Tracker(config=NO_REPOSITION), marker, normal_angle)
+    tracker = Tracker()
+    error_with, largest_bearing = max_bearing_while_following(tracker, marker, normal_angle)
+    assert abs(error_with) <= abs(error_without) + math.radians(1.0)
+    assert largest_bearing < HALF_FOV
+    assert tracker.tracking
+    cfg = tracker.config
+    # 거리는 자유지만 정렬 기준선의 허용 오차는 지킨다.
+    assert abs(tracker.distance * math.sin(tracker.center)) < cfg.centerline_tolerance + 0.005
+    assert cfg.distance_min <= tracker.distance <= cfg.distance_max
 
 
 def test_wider_tolerances_allow_more_facing():
@@ -191,7 +242,7 @@ def test_wider_tolerances_allow_more_facing():
 
 
 def test_elbow_side_is_kept_away_from_fold_and_goal_moves_gradually():
-    tracker = Tracker()
+    tracker = Tracker(config=NO_REPOSITION)
     marker, normal_angle = place_marker(0.30, -40.0)
     q, _, largest_goal_change = follow(tracker, marker, normal_angle)
     elbow_start = virtual_elbow(marker, START[0], GEOMETRY.link1_length)

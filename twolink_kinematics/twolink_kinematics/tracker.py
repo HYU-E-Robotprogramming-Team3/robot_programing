@@ -15,7 +15,12 @@ ROS에 의존하지 않는 순수 계산 모듈이다. 시각은 모두 호출�
    관절이 2개라 정렬, 거리, 정면을 모두 정확히 맞출 수는 없다. 마커를 정렬 기준선과 목표 거리의 허용 오차
    안에 두는 것을 먼저 지키고, 그 안에서 정면 각도를 맞춘다. 팔꿈치 방향은 묶어 두지 않으므로, 팔이 완전히
    접힌 상태를 지나 반대쪽 팔꿈치 방향의 자세로 넘어갈 수 있다.
-4. 속도 제한을 두고 목표 관절각 쪽으로 명령을 옮긴다.
+4. 정면 각도 오차가 reposition_enter보다 커지면 위치 잡기 단계로 바꾼다. 이 단계에서는 거리를 신경 쓰지 않고
+   (distance_min ~ distance_max 안이면 된다) 좌우 정렬과 정면 각도만 맞춘다. 정렬과 정면 두 조건은 관절 2개로
+   맞출 수 있어서, 카메라가 마커 법선의 연장선 위로 옮겨 간다. 정면 각도 오차가 reposition_exit 아래로 줄면
+   그때의 거리에서 목표 거리 쪽으로 거리 기준을 되돌린다. 되돌리는 동안 정면 각도 오차가 reposition_exit를
+   넘으면 거리 기준을 그 자리에 멈춰서, 위치 잡기 단계와 거리 되돌리기를 오가며 흔들리지 않게 한다.
+5. 속도 제한을 두고 목표 관절각 쪽으로 명령을 옮긴다.
 
 좌우 정렬과 거리는 렌즈가 아니라 정렬 기준점(link2 끝점)에서 잰다. 정렬 기준선은 정렬 기준점에서
 광축 방향으로 뻗은 직선이다. 마커의 base 좌표는 렌즈의 실제 위치로 구하므로, 렌즈가 기준점에서
@@ -41,6 +46,7 @@ CANDIDATE_STEPS = (-1.0, -0.5, 0.0, 0.5, 1.0)   # 후보 자세를 만들 때 �
 PATH_CHECK_MIN = 0.3                    # 지금 명령에서 이보다 멀리 있는 후보만 가는 길을 확인한다 [rad]
 PATH_SAMPLES = 6                        # 가는 길에서 확인하는 자세의 수
 PATH_VIEW_LIMIT = math.radians(30.0)    # 가는 길에서 마커가 영상 중심에서 벗어나도 되는 각도 [rad]
+REPOSITION_DISTANCE_STEP = 0.03         # 위치 잡기 단계에서 후보 자세를 만들 때 거리의 간격 [m]
 
 
 @dataclass
@@ -63,6 +69,10 @@ class TrackerConfig:
     facing_scale: float = math.radians(10.0)   # [rad]
     center_limit: float = math.radians(20.0)   # 마커가 정렬 기준선에서 벗어날 수 있는 각도의 한계 [rad]
     facing_timeout: float = 0.5      # 마커 법선을 이 시간 안에 봤을 때만 정면 각도를 고려 [s]
+    # 위치 잡기 단계: 정면 각도 오차가 reposition_enter를 넘으면 거리를 무시하고 정면부터 맞춘다.
+    # reposition_exit 아래로 줄면 끝낸다. 두 값의 차이가 단계가 자꾸 바뀌는 것을 막는다.
+    reposition_enter: float = math.radians(20.0)   # [rad]
+    reposition_exit: float = math.radians(8.0)     # [rad]
     # 마커 추정 필터 (1이면 필터 없음). 좌우 방향은 빠르게, 거리는 천천히 반영한다.
     filter_direction: float = 0.7
     filter_distance: float = 0.25
@@ -94,6 +104,8 @@ class Tracker:
         self.normal_time = None
 
         self.tracking = False
+        self.repositioning = False   # 위치 잡기 단계 (거리를 무시하고 정렬과 정면만 맞춘다)
+        self.returning = False       # 위치 잡기를 마치고 거리 기준을 목표 거리로 되돌리는 중
         self.branch = 1           # 추종을 시작할 때의 팔꿈치 해 (+1 또는 -1)
         self.distance_ref = None  # 거리 기준. 목표 거리 쪽으로 천천히 옮긴다 [m]
         self.distance_target = None   # 비용에 쓰는 목표 거리. 닿을 수 있는 거리 중 거리 기준에 가장 가까운 값 [m]
@@ -183,10 +195,14 @@ class Tracker:
         return math.atan2(x_cam, z_cam), math.hypot(x_cam, z_cam), psi
 
     def residuals(self, q, q_previous, use_facing):
-        """절충 비용 J의 잔차 벡터 (J = 잔차 제곱합). q_previous는 직전 주기의 목표 자세다."""
+        """절충 비용 J의 잔차 벡터 (J = 잔차 제곱합). q_previous는 직전 주기의 목표 자세다.
+
+        위치 잡기 단계에서는 목표 거리 항을 빼고, 거리가 distance_max를 넘지 않게만 막는다.
+        """
         cfg = self.config
         center, distance, psi = self.pose_errors(q)
-        distance_error = distance - self.distance_target
+        # 위치 잡기 단계에서는 목표 거리와의 차이를 보지 않는다.
+        distance_error = 0.0 if self.repositioning else distance - self.distance_target
         return np.array([
             center / cfg.center_scale,
             distance_error / cfg.distance_scale,
@@ -198,6 +214,7 @@ class Tracker:
             # 마커가 화면 가장자리로 나가거나 카메라가 마커에 너무 가까워지지 않게 막는 벌점
             max(abs(center) - cfg.center_limit, 0.0) / LIMIT_ANGLE_SCALE,
             max(cfg.distance_min - distance, 0.0) / LIMIT_DISTANCE_SCALE,
+            max(distance - cfg.distance_max, 0.0) / LIMIT_DISTANCE_SCALE,
             # 이동량. 측정 잡음 때문에 목표 자세가 흔들리지 않도록 직전 목표 가까이에 머물게 한다.
             (q[0] - q_previous[0]) / GOAL_STEP_SCALE,
             (q[1] - q_previous[1]) / GOAL_STEP_SCALE])
@@ -249,9 +266,15 @@ class Tracker:
         각도는 직전 목표 q_previous에 가장 가까운 표현으로 고른다 (팔이 한 바퀴 돌아가지 않게).
         """
         cfg = self.config
+        if self.repositioning:
+            # 위치 잡기 단계에서는 거리를 정하지 않으므로 거리 범위 전체를 후보로 삼는다.
+            count = int(round((cfg.distance_max - cfg.distance_min) / REPOSITION_DISTANCE_STEP))
+            distances = [cfg.distance_min + REPOSITION_DISTANCE_STEP * i for i in range(count + 1)]
+        else:
+            distances = [self.distance_target + step * cfg.distance_tolerance
+                         for step in CANDIDATE_STEPS]
         found = []
-        for distance_step in CANDIDATE_STEPS:
-            distance = self.distance_target + distance_step * cfg.distance_tolerance
+        for distance in distances:
             for lateral_step in CANDIDATE_STEPS:
                 lateral = lateral_step * cfg.centerline_tolerance
                 depth = math.sqrt(max(distance * distance - lateral * lateral, 0.0))
@@ -300,6 +323,36 @@ class Tracker:
         solutions, actual, _ = camera_ik_all(self.p_marker, distance, self.aim)
         return near(pick_branch(solutions, self.branch), self.q_cmd), actual
 
+    def facing_now(self, now, use_facing):
+        """지금 자세의 정면 각도 오차 [rad]. 정면 각도를 고려할 수 없으면 None."""
+        if not use_facing:
+            return None
+        return self.pose_errors(self.estimate_q(now))[2]
+
+    def facing_off(self, now, use_facing):
+        """지금 자세의 정면 각도 오차가 reposition_exit보다 큰지 확인한다."""
+        psi = self.facing_now(now, use_facing)
+        return psi is not None and abs(psi) > self.config.reposition_exit
+
+    def update_phase(self, now, use_facing):
+        """정면 각도 오차로 위치 잡기 단계를 시작하거나 끝낸다."""
+        cfg = self.config
+        psi = self.facing_now(now, use_facing)
+        if psi is None:
+            # 법선을 모르면 정면을 맞출 수 없으므로 위치 잡기를 그만두고 거리를 되돌린다.
+            if self.repositioning:
+                self.repositioning = False
+                self.returning = False
+            return
+        if not self.repositioning and abs(psi) > cfg.reposition_enter:
+            self.repositioning = True
+            self.returning = False
+        elif self.repositioning and abs(psi) < cfg.reposition_exit:
+            # 정면을 맞춘 지금 거리에서 출발해 목표 거리로 천천히 되돌린다.
+            self.repositioning = False
+            self.returning = True
+            self.distance_ref = self.pose_errors(self.estimate_q(now))[1]
+
     def step(self, now, dt):
         """한 제어 주기를 진행한다.
 
@@ -322,6 +375,8 @@ class Tracker:
 
         if not self.tracking:
             self.tracking = True
+            self.repositioning = False
+            self.returning = False
             self.q_cmd = self.estimate_q(now)
             # 지금 거리에서 시작해 방향부터 맞춘다.
             self.distance_ref = self.pose_errors(self.q_cmd)[1]
@@ -330,16 +385,22 @@ class Tracker:
             self.branch = 1 if elbow >= 0.0 else -1
             self.q_goal = None
 
-        # 거리 기준을 목표 거리 쪽으로 천천히 옮긴다.
-        max_change = cfg.distance_rate * dt
-        self.distance_ref += float(
-            np.clip(cfg.desired_distance - self.distance_ref, -max_change, max_change))
+        use_facing = self.facing_known(now)
+        self.update_phase(now, use_facing)
+
+        # 거리 기준을 목표 거리 쪽으로 천천히 옮긴다. 위치 잡기 단계와, 위치 잡기를 마치고 되돌리는 동안
+        # 정면이 다시 틀어진 때에는 옮기지 않는다.
+        if not self.repositioning and not (self.returning and self.facing_off(now, use_facing)):
+            max_change = cfg.distance_rate * dt
+            self.distance_ref += float(
+                np.clip(cfg.desired_distance - self.distance_ref, -max_change, max_change))
+            if abs(self.distance_ref - cfg.desired_distance) < 1e-9:
+                self.returning = False
         if self.q_goal is None:
             self.q_goal = self.solve(self.distance_ref)[0]
         # 마커를 정렬 기준선 위에 둘 때 닿을 수 있는 거리 중 거리 기준에 가장 가까운 값을 목표 거리로 삼는다.
         # 팔이 닿지 않는 거리를 맞추려고 좌우 정렬을 포기하지 않게 하기 위해서다.
         self.distance_target = camera_ik_all(self.p_marker, self.distance_ref, self.aim)[1]
-        use_facing = self.facing_known(now)
         self.q_goal = self.choose_goal(self.q_goal, use_facing)
         self.center, self.distance, psi = self.pose_errors(self.q_goal)
         self.psi = psi if use_facing else None

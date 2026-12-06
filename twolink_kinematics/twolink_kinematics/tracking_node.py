@@ -29,6 +29,10 @@ class TrackingNode(Node):
             distance_tolerance=self.declare_parameter(
                 'distance_tolerance', defaults.distance_tolerance).value,
             facing_weight=self.declare_parameter('facing_weight', defaults.facing_weight).value,
+            reposition_enter=self.declare_parameter(
+                'reposition_enter', defaults.reposition_enter).value,
+            reposition_exit=self.declare_parameter(
+                'reposition_exit', defaults.reposition_exit).value,
             gain=self.declare_parameter('gain', defaults.gain).value,
             max_joint_vel=self.declare_parameter('max_joint_vel', defaults.max_joint_vel).value,
             max_lead=self.declare_parameter('max_lead', defaults.max_lead).value,
@@ -85,6 +89,8 @@ class TrackingNode(Node):
         if tracker.tracking and now - self.last_log >= 1.0:
             self.last_log = now
             psi = '' if tracker.psi is None else f', facing={math.degrees(tracker.psi):+.0f} deg'
+            if tracker.repositioning:
+                psi += ' (repositioning)'
             self.get_logger().info(
                 f'marker=({tracker.p_marker[0]:+.3f}, {tracker.p_marker[1]:+.3f}) m, '
                 f'distance={tracker.distance:.2f} m, '
