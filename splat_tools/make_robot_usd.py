@@ -10,7 +10,7 @@ isaacsim 환경에서 실행해야 하므로 두 단계로 나눈다.
 실행 예:
     # 1) ROS 2 Humble 셸 (저장소 루트, 빌드한 뒤)
     source /opt/ros/humble/setup.bash && source install/setup.bash
-    xacro twolink_gazebo/urdf/twolinkbot.urdf.xacro show_rotation_ranges:=false \
+    xacro src/twolink_gazebo/urdf/twolinkbot.urdf.xacro show_rotation_ranges:=false \
         > "$HOME/workspace/data/twolinkbot_usd/twolinkbot.urdf"
 
     # 2) (isaacsim) conda 환경

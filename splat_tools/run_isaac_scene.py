@@ -45,7 +45,7 @@ JOINT_LIMIT_DEG = 36000.0
 PLATE_PATH = f"{ROBOT_PATH}/DetectedMarker"
 PLATE_SIZE = 0.08      # 한 변의 길이 [m]. Gazebo의 마커 판과 같다.
 PLATE_TEXTURE = (Path(__file__).resolve().parents[1]
-                 / "twolink_gazebo/models/aruco_marker_0/materials/textures/aruco_0.png")
+                 / "src/twolink_gazebo/models/aruco_marker_0/materials/textures/aruco_0.png")
 PLATE_TIMEOUT = 0.5    # 이 시간 동안 마커를 찾지 못하면 판을 숨긴다 [s]
 # marker_display.py가 발행하는 표시 번호
 MARKER_BOX_ID = 1      # 마커 위치 (파란 상자)
