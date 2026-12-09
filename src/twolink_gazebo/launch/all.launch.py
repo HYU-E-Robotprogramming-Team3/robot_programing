@@ -2,14 +2,43 @@
 
   ros2 launch twolink_gazebo all.launch.py
   ros2 launch twolink_gazebo all.launch.py use_serial:=false
+  ros2 launch twolink_gazebo all.launch.py max_joint_vel:=3.3
 """
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
+
+
+# 추종 노드에 넘길 수 있는 설정값과 기본값. 빈 값이면 tracker.py의 기본값을 쓴다.
+# 실제 로봇에서 측정해 정한 값이다 (2026-12-09): 명령이 앞설 수 있는 한계와 관절 속도를 올리고,
+# robot_state가 영상보다 0.03초 먼저 도착하는 것과 명령이 0.10초 뒤부터 반영되는 것을 보정한다.
+# state_delay와 response_dead_time은 serial_node가 상태를 받은 즉시 발행할 때의 값이다.
+TRACKER_ARGUMENTS = {
+    'gain': '',
+    'max_joint_vel': '4.0',
+    'max_lead': '1.2',
+    'lag_time': '',
+    'state_delay': '-0.03',
+    'response_dead_time': '0.10',
+}
+
+
+def launch_tracking_node(context):
+    parameters = {}
+    for name in TRACKER_ARGUMENTS:
+        value = LaunchConfiguration(name).perform(context)
+        if value:
+            parameters[name] = float(value)
+    return [Node(
+        package='twolink_kinematics',
+        executable='tracking_node',
+        parameters=[parameters] if parameters else [],
+        output='screen'
+    )]
 
 
 def generate_launch_description():
@@ -21,6 +50,10 @@ def generate_launch_description():
                               description='Start Gazebo (RViz always starts)'),
         DeclareLaunchArgument('use_serial', default_value='true', choices=['true', 'false'],
                               description='Start serial_node (needs the real robot board)'),
+        *[DeclareLaunchArgument(
+            name, default_value=default,
+            description=f'Tracker setting {name} (empty: use the tracker default)')
+          for name, default in TRACKER_ARGUMENTS.items()],
     ]
 
     # 1. 카메라: 마커 거리는 마커 크기로 추정하므로 깊이 영상은 켜지 않는다.
@@ -43,7 +76,7 @@ def generate_launch_description():
 
     # 3. 인식 -> 기구학·제어 -> 메인(로봇)
     detection = Node(package='marker_detection', executable='detection_realsense', output='screen')
-    tracking = Node(package='twolink_kinematics', executable='tracking_node', output='screen')
+    tracking = OpaqueFunction(function=launch_tracking_node)
     serial = Node(package='twolink_control', executable='serial_node', output='screen',
                   condition=IfCondition(use_serial))
 

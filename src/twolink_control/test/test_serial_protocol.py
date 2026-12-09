@@ -29,13 +29,14 @@ def make_bridge():
         pending_request=None, pending_request_time=0.0, board_diagnostics=True,
         next_diagnostic_time=float('inf'), last_board_diagnostic=None,
         last_board_diagnostic_time=None,
-        pub_robot_state=Mock(), get_logger=lambda: logger)
+        pub_robot_state=Mock(), state_ready=Mock(), get_logger=lambda: logger)
     bridge.hold_on_start = False
     bridge.rehold_pending = False
     bridge.connected = threading.Event()
     bridge.connected.set()
     for name in ('build_packet', 'parse_packet', 'listener_callback',
-                 'rx_loop', 'handle_response', 'tx_and_publish', 'report_serial_status'):
+                 'rx_loop', 'handle_response', 'tx_and_publish', 'publish_state',
+                 'report_serial_status'):
         setattr(bridge, name, MethodType(
             getattr(serial_interface.SerialSubscriber, name), bridge))
     return bridge
