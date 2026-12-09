@@ -10,6 +10,7 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration, PathJoinSubstitution
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch_ros.substitutions import FindPackageShare
 
 
@@ -50,6 +51,8 @@ def generate_launch_description():
                               description='Start Gazebo (RViz always starts)'),
         DeclareLaunchArgument('use_serial', default_value='true', choices=['true', 'false'],
                               description='Start serial_node (needs the real robot board)'),
+        DeclareLaunchArgument('target_id', default_value='0',
+                              description='ArUco marker id to follow (-1: the largest marker in view)'),
         *[DeclareLaunchArgument(
             name, default_value=default,
             description=f'Tracker setting {name} (empty: use the tracker default)')
@@ -75,7 +78,10 @@ def generate_launch_description():
     )
 
     # 3. 인식 -> 기구학·제어 -> 메인(로봇)
-    detection = Node(package='marker_detection', executable='detection_realsense', output='screen')
+    #    정한 번호의 마커만 따라간다. 다른 마커나 배경의 무늬를 잘못 인식한 것을 따라가지 않게 하기 위해서다.
+    detection = Node(package='marker_detection', executable='detection_realsense', output='screen',
+                     parameters=[{'target_id': ParameterValue(LaunchConfiguration('target_id'),
+                                                              value_type=int)}])
     tracking = OpaqueFunction(function=launch_tracking_node)
     serial = Node(package='twolink_control', executable='serial_node', output='screen',
                   condition=IfCondition(use_serial))
