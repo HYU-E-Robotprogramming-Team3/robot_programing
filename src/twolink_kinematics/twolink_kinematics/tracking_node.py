@@ -36,6 +36,11 @@ class TrackingNode(Node):
             gain=self.declare_parameter('gain', defaults.gain).value,
             max_joint_vel=self.declare_parameter('max_joint_vel', defaults.max_joint_vel).value,
             max_lead=self.declare_parameter('max_lead', defaults.max_lead).value,
+            lag_time=self.declare_parameter('lag_time', defaults.lag_time).value,
+            state_delay=self.declare_parameter('state_delay', defaults.state_delay).value,
+            response_gain=self.declare_parameter('response_gain', defaults.response_gain).value,
+            response_dead_time=self.declare_parameter(
+                'response_dead_time', defaults.response_dead_time).value,
             marker_timeout=self.declare_parameter('marker_timeout', defaults.marker_timeout).value)
         self.tracker = Tracker(config=config)
         self.last_log = 0.0

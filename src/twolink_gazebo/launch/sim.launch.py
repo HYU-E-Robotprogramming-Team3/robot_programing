@@ -12,7 +12,8 @@ from launch_ros.actions import Node
 from launch_ros.substitutions import FindPackageShare
 
 # 추종 노드에 넘길 수 있는 설정값. 인자를 주지 않으면 tracker.py의 기본값을 쓴다.
-TRACKER_ARGUMENTS = ('facing_weight', 'centerline_tolerance', 'distance_tolerance')
+TRACKER_ARGUMENTS = ('facing_weight', 'centerline_tolerance', 'distance_tolerance',
+                     'gain', 'max_joint_vel', 'max_lead', 'lag_time', 'state_delay')
 
 
 def launch_tracking_node(context):

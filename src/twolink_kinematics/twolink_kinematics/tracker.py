@@ -27,6 +27,7 @@ ROS에 의존하지 않는 순수 계산 모듈이다. 시각은 모두 호출�
 치우친 만큼은 마커, 렌즈, 기준점이 이루는 삼각형으로 보정된다.
 """
 import math
+from collections import deque
 from dataclasses import dataclass
 
 import numpy as np
@@ -81,6 +82,20 @@ class TrackerConfig:
     max_joint_vel: float = 3.0       # 관절 최대 속도 [rad/s]
     deadband: float = 0.008          # 이보다 작은 관절각 오차는 무시 [rad]
     max_lead: float = 0.8            # 명령이 실제 관절각보다 앞설 수 있는 최대값 [rad]
+    # 로봇이 명령을 따라오는 지연 시간 [s]. 명령을 (명령 속도 x 이 시간)만큼 앞에 두어 지연을 보상한다.
+    # 0이면 보상하지 않는다. 실제 로봇에서는 1 / response_gain (약 0.19 s)까지가 의미 있는 값이다.
+    lag_time: float = 0.0
+    # 영상에 찍힌 순간의 관절각이 robot_state로 도착하는 시각과 영상이 도착하는 시각의 차이 [s].
+    # 양수이면 상태가 영상보다 늦게 온다는 뜻이고, 그 순간의 관절각을 로봇 응답 모델로 예측해서 쓴다.
+    # 음수이면 상태가 먼저 온다는 뜻이고, 영상이 마지막 상태보다 앞선 순간이면 직전 상태와 보간해서 쓴다.
+    # 0이면 보정하지 않고 마지막으로 받은 관절각을 그대로 쓴다.
+    # 실제 로봇 측정값: serial_node가 상태를 다음 주기에 발행하면 +0.08, 받은 즉시 발행하면 -0.03.
+    state_delay: float = 0.0
+    # 로봇 응답 모델 (실제 로봇 측정값): 보낸 명령은 response_dead_time 뒤부터 robot_state에 나타나고,
+    # 그 뒤에는 관절각이 (명령 - 관절각) x response_gain의 속도로 명령에 다가간다.
+    response_gain: float = 5.3       # [1/s]
+    # serial_node가 상태를 다음 주기에 발행하면 0.20, 받은 즉시 발행하면 0.10
+    response_dead_time: float = 0.20   # [s]
     marker_timeout: float = 0.5      # 마커를 이 시간 동안 못 보면 정지 [s]
     state_timeout: float = 0.5       # 로봇 상태가 이 시간 동안 없으면 명령 중단 [s]
 
@@ -95,6 +110,8 @@ class Tracker:
 
         self.q = None             # 연속 관절각 (+-pi에서 끊기지 않게 이어 붙인 값)
         self.q_raw_prev = None    # 로봇이 보고한 직전 관절각
+        self.q_before = None      # 직전에 받은 연속 관절각과 받은 시각 (영상 시각의 관절각을 보간할 때 쓴다)
+        self.q_before_time = None
         self.qvel = np.zeros(2)
         self.q_time = None
 
@@ -114,6 +131,7 @@ class Tracker:
         self.psi = None           # 목표 자세의 정면 각도 오차 [rad]. 법선을 모르면 None
         self.q_goal = None        # 목표 관절각
         self.q_cmd = None         # 로봇에 보내는 관절 명령
+        self.sent = deque(maxlen=40)   # 최근에 보낸 명령 (시각, 관절 명령). 관절각을 예측할 때 쓴다.
 
     # ---------------- 입력 ----------------
     def update_state(self, q1, q2, qvel1, qvel2, now):
@@ -124,6 +142,7 @@ class Tracker:
         if self.q is None:
             self.q = q_raw.copy()
         else:
+            self.q_before, self.q_before_time = self.q, self.q_time
             # +-pi에서 잘린 측정값을 이어 붙인다 (3.10 -> -3.10 이면 +0.08로 본다).
             self.q = self.q + np.array([wrap_angle(q_raw[0] - self.q_raw_prev[0]),
                                         wrap_angle(q_raw[1] - self.q_raw_prev[1])])
@@ -136,9 +155,12 @@ class Tracker:
         """마커를 찾은 프레임의 관측값(카메라 좌표계)을 반영한다."""
         if self.q is None or not (math.isfinite(x_cam) and math.isfinite(z_cam)) or z_cam <= 0.0:
             return
-        cam_x, cam_y, heading = camera_pose(self.q[0], self.q[1], self.geometry)
+        # 받은 관절각은 영상보다 오래된 값이라, 그대로 쓰면 팔이 도는 동안 마커가 움직인 것처럼 계산된다.
+        delay = self.config.state_delay
+        q = self.state_at(now + delay) if delay != 0.0 else self.q
+        cam_x, cam_y, heading = camera_pose(q[0], q[1], self.geometry)
         origin = np.array([cam_x, cam_y])
-        p_new = np.array(camera_to_base(self.q[0], self.q[1], x_cam, z_cam, self.geometry))
+        p_new = np.array(camera_to_base(q[0], q[1], x_cam, z_cam, self.geometry))
 
         if self.p_marker is None or not self.tracking or not self.marker_fresh(now):
             # 다시 보이기 시작하면 이전 위치를 버리고 필터를 새로 시작한다.
@@ -175,6 +197,35 @@ class Tracker:
         """마지막 측정값과 각속도로 지금 이 순간의 관절각을 추정한다."""
         age = min(now - self.q_time, 0.15)
         return self.q + self.qvel * age
+
+    def predict_q(self, target):
+        """마지막으로 받은 관절각에서 출발해, 그동안 보낸 명령과 응답 모델로 target 시각에 받을 관절각을 예측한다."""
+        cfg = self.config
+        q = self.q.copy()
+        t = self.q_time
+        while t < target - 1e-9:
+            step = min(0.01, target - t)
+            command = None
+            for stamp, sent in self.sent:
+                if stamp > t - cfg.response_dead_time:
+                    break
+                command = sent
+            if command is not None:
+                q += (command - q) * (1.0 - math.exp(-cfg.response_gain * step))
+            t += step
+        return q
+
+    def state_at(self, target):
+        """target 시각에 해당하는 관절각. 마지막 상태보다 뒤이면 예측하고, 앞이면 직전 상태와 보간한다."""
+        if target >= self.q_time or self.q_before is None or self.q_time <= self.q_before_time:
+            return self.predict_q(target)
+        ratio = max((target - self.q_before_time) / (self.q_time - self.q_before_time), 0.0)
+        return self.q_before + (self.q - self.q_before) * ratio
+
+    def send(self, now, command):
+        """보내는 명령을 기록하고 그대로 돌려준다."""
+        self.sent.append((now, np.array(command, dtype=float)))
+        return command
 
     def facing_known(self, now):
         """마커 법선을 최근에 봐서 정면 각도를 비용에 넣을 수 있는지 확인한다."""
@@ -371,7 +422,7 @@ class Tracker:
             # 추종을 멈추고 지금 위치에 정지시킨다.
             self.tracking = False
             self.q_cmd = self.estimate_q(now)
-            return self.q_cmd
+            return self.send(now, self.q_cmd)
 
         if not self.tracking:
             self.tracking = True
@@ -416,4 +467,8 @@ class Tracker:
         # 명령이 실제 위치보다 max_lead 이상 앞서지 않게 한다 (정지할 때 덜 미끄러진다).
         q_est = self.estimate_q(now)
         self.q_cmd = q_est + np.clip(q_new - q_est, -cfg.max_lead, cfg.max_lead)
-        return self.q_cmd
+        if cfg.lag_time <= 0.0:
+            return self.send(now, self.q_cmd)
+        # 지연 보상: 보내는 명령만 앞에 두고 q_cmd는 그대로 둔다. 보상을 더해도 max_lead를 넘지 않게 한다.
+        ahead = self.q_cmd + cfg.lag_time * q_dot
+        return self.send(now, q_est + np.clip(ahead - q_est, -cfg.max_lead, cfg.max_lead))

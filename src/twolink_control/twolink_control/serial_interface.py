@@ -123,6 +123,10 @@ class SerialSubscriber(Node):
             sys.exit(1)
         baudrate = self.baudrate
 
+        # 상태 응답을 받은 즉시 발행하기 위한 신호. RX 스레드가 올리면 실행기 스레드에서 publish_state가 실행된다.
+        # (다음 타이머 주기까지 기다리면 robot_state가 0.1초 늦게 나간다.)
+        self.state_ready = self.create_guard_condition(self.publish_state)
+
         # RX 스레드 시작
         self.rx_thread = threading.Thread(target=self.rx_loop, daemon=True)
         self.rx_thread.start()
@@ -297,6 +301,8 @@ class SerialSubscriber(Node):
                     self.rx_packets += 1
                     self.last_packet_time = time.monotonic()
                 self.pending_request = None
+            if values is not None:
+                self.state_ready.trigger()
 
     # ---------------- RX 스레드 ----------------
     def rx_loop(self):
@@ -371,7 +377,10 @@ class SerialSubscriber(Node):
                 self.get_logger().error(f"TX error: {e}")
                 return
 
-        # 2) 가장 최근 상태값을 읽어와서 publish
+        # 2) 가장 최근 상태값을 읽어와서 publish (응답을 받은 즉시 발행하지 못한 경우를 대비)
+        self.publish_state()
+
+    def publish_state(self):
         with self.state_lock:
             state = self.last_state
             packet_number = self.rx_packets

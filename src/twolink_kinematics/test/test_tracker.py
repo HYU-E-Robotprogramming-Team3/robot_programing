@@ -300,6 +300,75 @@ def test_close_marker_is_kept_at_farthest_reachable_distance():
     assert abs(tracker.distance * math.sin(tracker.center)) < tracker.config.centerline_tolerance + 0.005
 
 
+def test_lag_compensation_puts_command_ahead_within_max_lead():
+    # 마커가 옆으로 치우쳐 있어 관절이 움직여야 하는 상황에서 같은 입력을 두 추종기에 준다.
+    plain = Tracker(config=TrackerConfig())
+    ahead = Tracker(config=TrackerConfig(lag_time=0.37))
+    commands = []
+    for tracker in (plain, ahead):
+        tracker.update_state(START[0], START[1], 0.0, 0.0, 0.0)
+        tracker.update_marker(0.10, 0.30, FACING, 0.0)
+        commands.append(np.array(tracker.step(0.0, 0.05)))
+    start = np.array(START)
+    moved_plain, moved_ahead = commands[0] - start, commands[1] - start
+    assert np.max(np.abs(moved_plain)) > 0.01
+    # 보상한 명령은 같은 방향으로 더 멀리 가 있고, 실제 관절각보다 max_lead 넘게 앞서지 않는다.
+    assert np.all(moved_ahead * moved_plain >= 0.0)
+    assert np.max(np.abs(moved_ahead)) > np.max(np.abs(moved_plain))
+    assert np.max(np.abs(moved_ahead)) <= ahead.config.max_lead + 1e-9
+    # 내부 명령(q_cmd)은 보상하지 않은 추종기와 같다.
+    assert ahead.q_cmd == pytest.approx(plain.q_cmd)
+
+
+def test_lag_compensation_ends_at_same_pose():
+    marker, normal = place_marker(0.30, 0.0)
+    marker = (marker[0] + 0.05, marker[1] - 0.05)
+    q_plain, _, _ = follow(Tracker(config=TrackerConfig()), marker, normal)
+    q_ahead, _, _ = follow(Tracker(config=TrackerConfig(lag_time=0.37)), marker, normal)
+    assert q_ahead == pytest.approx(q_plain, abs=0.02)
+
+
+def test_predicted_joint_angle_follows_sent_commands_after_dead_time():
+    tracker = Tracker(config=TrackerConfig(response_gain=5.0, response_dead_time=0.2))
+    tracker.update_state(0.0, 0.0, 0.0, 0.0, 0.0)
+    tracker.send(0.0, np.array([1.0, -1.0]))
+    # 무반응 시간 동안은 그대로이고, 그 뒤에는 1차 지연으로 명령에 다가간다.
+    assert tracker.predict_q(0.2) == pytest.approx([0.0, 0.0])
+    expected = 1.0 - math.exp(-5.0 * 0.2)
+    assert tracker.predict_q(0.4) == pytest.approx([expected, -expected], abs=1e-6)
+
+
+def test_state_delay_keeps_marker_fixed_while_arm_moves():
+    marker, _ = place_marker(0.30, 0.0)
+    positions = {}
+    for delay in (0.0, 0.08):
+        tracker = Tracker(config=TrackerConfig(state_delay=delay))
+        tracker.update_state(START[0], START[1], 0.0, 0.0, 0.0)
+        tracker.send(-0.3, np.array([START[0] + 0.6, START[1] - 0.6]))   # 팔이 움직이는 중이다.
+        # 영상에는 0.13초 뒤에 보고될 관절각에서 본 마커가 찍힌다.
+        q_image = Tracker.predict_q(tracker, 0.05 + 0.08)
+        x_cam, z_cam = base_to_camera(q_image[0], q_image[1], marker[0], marker[1], GEOMETRY)
+        tracker.update_marker(x_cam, z_cam, FACING, 0.05)
+        positions[delay] = tracker.p_marker
+    assert positions[0.08] == pytest.approx(marker, abs=1e-6)
+    assert np.linalg.norm(positions[0.0] - np.array(marker)) > 0.01
+
+
+def test_negative_state_delay_interpolates_between_last_two_states():
+    tracker = Tracker(config=TrackerConfig(state_delay=-0.03))
+    tracker.update_state(0.0, 1.0, 0.0, 0.0, 0.0)
+    tracker.update_state(0.2, 0.8, 0.0, 0.0, 0.1)
+    # 마지막 상태보다 앞선 순간은 두 상태 사이를 보간하고, 직전 상태보다도 앞이면 직전 상태를 쓴다.
+    assert tracker.state_at(0.05) == pytest.approx([0.1, 0.9])
+    assert tracker.state_at(-0.5) == pytest.approx([0.0, 1.0])
+    # 마지막 상태보다 뒤인 순간은 예측한다 (보낸 명령이 없으면 그대로다).
+    assert tracker.state_at(0.12) == pytest.approx([0.2, 0.8])
+    # 마커를 받으면 영상 시각(0.11 - 0.03 = 0.08)의 관절각으로 base 좌표를 계산한다.
+    marker = camera_to_base(0.16, 0.84, 0.0, 0.30, GEOMETRY)
+    tracker.update_marker(0.0, 0.30, FACING, 0.11)
+    assert tracker.p_marker == pytest.approx(marker, abs=1e-6)
+
+
 def test_marker_timeout_stops_once_then_goes_quiet():
     tracker = Tracker()
     tracker.update_state(0.0, 0.0, 0.0, 0.0, 0.0)
