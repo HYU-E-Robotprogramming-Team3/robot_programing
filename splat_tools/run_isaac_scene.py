@@ -92,6 +92,11 @@ stage.SetEditTarget(Usd.EditTarget(stage.GetSessionLayer()))
 
 # 로봇 USD는 물리 설정을 변형(variant)으로 갖고 있고, 장면에서는 선택되어 있지 않다.
 robot.GetVariantSet("Physics").SetVariantSelection("physx")
+# 로봇 USD는 관절체의 뿌리를 base_link에 두는데, 그러면 받침대가 고정되지 않은 관절체가 되어 큰 목표 각도가
+# 들어올 때 로봇 전체가 튕겨 나간다. 뿌리를 고정 관절(base_joint)의 조상인 로봇 프림으로 옮겨 받침대를 고정한다.
+base_link = stage.GetPrimAtPath(f"{ROBOT_PATH}/Geometry/world/base_link")
+base_link.RemoveAPI(UsdPhysics.ArticulationRootAPI)
+UsdPhysics.ArticulationRootAPI.Apply(robot)
 if not any(prim.IsA(UsdPhysics.Scene) for prim in stage.Traverse()):
     UsdPhysics.Scene.Define(stage, "/World/PhysicsScene")
 for joint_name in ("joint1", "joint2"):
@@ -144,7 +149,7 @@ og.Controller.edit(
         ],
         og.Controller.Keys.SET_VALUES: [
             ("subscribe.inputs:topicName", "joint_states"),
-            ("controller.inputs:robotPath", f"{ROBOT_PATH}/Geometry/world/base_link"),
+            ("controller.inputs:robotPath", ROBOT_PATH),
             ("markers.inputs:messagePackage", "visualization_msgs"),
             ("markers.inputs:messageName", "MarkerArray"),
             ("markers.inputs:topicName", "/marker_display/markers"),
