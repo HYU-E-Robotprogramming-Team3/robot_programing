@@ -81,19 +81,19 @@
 
 | 역할 | 브랜치 | 수정하는 폴더 |
 |---|---|---|
-| 인식 | `feat/marker_detection` | `marker_detection/` |
-| 기구학·제어 | `feat/twolink_kinematics` | `twolink_kinematics/` |
-| 메인 | `feat/twolink_control` | `twolink_control/` |
-| 시각화 | `feat/twolink_gazebo` | `twolink_gazebo/` |
+| 인식 | `feat/marker_detection` | `src/marker_detection/` |
+| 기구학·제어 | `feat/twolink_kinematics` | `src/twolink_kinematics/` |
+| 메인 | `feat/twolink_control` | `src/twolink_control/` |
+| 시각화 | `feat/twolink_gazebo` | `src/twolink_gazebo/` |
 
-- 공통 파일(`twolink_msgs/`, `README.md`): 팀에 먼저 알린 뒤 별도 브랜치에서 수정, 기능 브랜치보다 먼저 `main`에 반영
+- 공통 파일(`src/twolink_msgs/`, `README.md`): 팀에 먼저 알린 뒤 별도 브랜치에서 수정, 기능 브랜치보다 먼저 `main`에 반영
 - `main` 반영: 기능 브랜치를 push한 뒤 GitHub에서 PR로 병합
 - PR 전 확인: 자기 패키지의 테스트 통과, `main`의 최신 내용 반영
 - 다른 PR이 병합된 뒤: 자기 브랜치에 `main`을 받아 옴
 
 ## 메시지 수정 절차
 
-1. `twolink_msgs/msg/` 안의 파일을 수정하고, 이 문서의 표도 함께 수정
+1. `src/twolink_msgs/msg/` 안의 파일을 수정하고, 이 문서의 표도 함께 수정
 2. 변경 내용을 커밋해서 팀원 모두가 같은 커밋을 받음
 3. 모든 PC에서 `twolink_msgs`를 다시 빌드
 
